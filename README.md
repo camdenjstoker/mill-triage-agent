@@ -18,7 +18,7 @@ Built with LangChain v1 `create_agent` (tools, middleware, structured output). T
 4. **Search past fixes** (LLM + `search_past_fixes`, `get_asset_history`).
 5. **Good match?** (code): match → *Draft work order*. No match → *Propose 3 options* (marked unverified) → engineer review.
 6. **Draft work order** (LLM + `work_order_writer`, `safety_hazards`, `check_parts_inventory`).
-7. **Validate draft** (code): Pydantic schema + parts in stock; retry on invalid.
+7. **Validate draft** (code): Pydantic schema, crew and parts at the right mill, parts in stock; the agent gets the errors and retries, up to 3 tries. The approval pause only fires for a draft that passes, so a broken draft never reaches the supervisor. A part with no stock sends the draft to a planner instead of letting the model drop the part.
 8. **Supervisor approves** (human in the loop). A rejection sends the reason back to Draft; a 2nd rejection goes to an engineer.
 9. **Route to crew** (code, crew map) → CMMS queue + company channel. The crew follows the kind of work, not the asset's default crew (a hot motor on a millwright asset goes to electrical), so the LLM picks `crew_id` in the draft and code checks that the crew is in the asset's mill.
 10. **Close-out**: the crew logs what worked, an LLM summarizes it, and it becomes a new past fix.
@@ -63,7 +63,7 @@ Each step ends with a test, so the agent works end to end before the next piece 
 | 2. First agent, first tools | `lookup_asset`, `find_open_work_orders`, `create_agent`, `intake()`, `ToolRetryMiddleware` | Right asset on both models; unknown asset ID returns "not found", not an error |
 | 3. Classify + safety | `mill_severity` skill, `load_skill`, `response_format=Triage`, `safety_gate()`, `emergency_check()` | Every golden P1 (emergency) is paged; severity matches on 25 of 30 |
 | 4. Past fixes + match check | `InMemoryVectorStore` of past fixes, `search_past_fixes` (k=3), `get_asset_history`, `match_check()`, 3-options agent | Right fix in top 3 for 8 of 10; all 5 no-match cases go to an engineer |
-| 5. Draft, approve, route | `response_format=WorkOrderDraft`, `validate_draft()`, `HumanInTheLoopMiddleware` on `save_work_order`, `route_and_notify()` | Nothing saves without approval; a rejected draft comes back changed; every report reaches the right crew |
+| 5. Draft, approve, route | `save_work_order(draft: WorkOrderDraft)`, `validate_draft()` as the pause's `when`, `HumanInTheLoopMiddleware` on `save_work_order`, `route_and_notify()` | Nothing saves without approval; a rejected draft comes back changed; every report reaches the right crew |
 | 6. Close-out + evals | `closeout_summary` agent, optional LangSmith tracing, `evals/run_evals.py` on both models, scorecard | You can say which model wins and why, with numbers |
 
 ## Mill data
@@ -98,7 +98,8 @@ src/triage/  models.py (Pydantic), tools.py, rules.py (gates, routing),
              memory.py (checkpointer, store, memory tools),
              mcp_config.py (MCP servers, all off by default)
 evals/       golden_set.csv, run_intake.py (step 2), run_triage.py (step 3),
-             run_search.py (step 4), run_evals.py
+             run_search.py (step 4),
+             run_draft.py (step 5), run_evals.py
 tests/
 ```
 
@@ -142,5 +143,6 @@ uv run pytest                        # offline, no API calls
 uv run python evals/run_intake.py    # step 2 check on AGENT_MODEL
 uv run python evals/run_triage.py    # step 3 check on AGENT_MODEL
 uv run python evals/run_search.py    # step 4 check (runs the whole pipeline so far)
+uv run python evals/run_draft.py     # step 5 check, with a stand-in supervisor
 uv run python evals/run_evals.py
 ```

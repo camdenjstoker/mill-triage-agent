@@ -5,10 +5,12 @@ description the model reads, so both are written for the model.
 """
 
 from contextlib import closing
+from dataclasses import dataclass, field
 
-from langchain.tools import tool
+from langchain.tools import ToolRuntime, tool
 
 from triage import db
+from triage.models import WorkOrderDraft
 
 
 def get_asset(asset_id: str) -> dict | None:
@@ -145,3 +147,64 @@ def get_asset_history(asset_id: str) -> list[dict]:
 
 
 SEARCH_TOOLS = [search_past_fixes, get_asset_history]
+
+
+# --- Step 5: parts, save (needs approval) --------------------------------------
+
+
+@dataclass
+class DraftContext:
+    """Facts about the report that code sets; the draft agent never fills these."""
+
+    report_id: str
+    asset_id: str
+    mill: str
+    priority: str
+    safety_flag: bool
+    reported_at: str
+    source_wo_id: str | None = None  # the matched past fix, or None on the engineer path
+    safety_controls: list[str] = field(default_factory=list)
+
+
+@tool
+def check_parts_inventory(mill: str, part_ids: list[str] | None = None, search: str = "") -> list[dict]:
+    """Look up storeroom parts for one mill ('pulp_paper' or 'sawmill').
+
+    Give part_ids to check those exact parts, or search to find parts by words
+    in the description (e.g. 'bearing', 'seal'). Returns part_id, description,
+    qty_on_hand and storeroom_location. qty_on_hand 0 means out of stock.
+    """
+    sql = "SELECT part_id, description, qty_on_hand, storeroom_location FROM parts_inventory WHERE mill = ?"
+    args: list = [mill]
+    if part_ids:
+        sql += f" AND part_id IN ({','.join('?' * len(part_ids))})"
+        args += [p.strip().upper() for p in part_ids]
+    elif search:
+        sql += " AND lower(description) LIKE ?"
+        args.append(f"%{search.lower()}%")
+    with closing(db.connect()) as conn:
+        rows = [dict(r) for r in conn.execute(sql, args).fetchall()]
+    return rows or [{"message": "No parts found. Use only part_ids you have seen."}]
+
+
+@tool
+def save_work_order(draft: WorkOrderDraft, runtime: ToolRuntime[DraftContext]) -> str:
+    """Save the work order. A supervisor approves or rejects it first.
+
+    If the draft has problems, nothing is saved and you get the list of
+    problems to fix. If the supervisor rejects it, you get their reason.
+    """
+    from triage.rules import save_approved, validate_draft
+
+    ctx = runtime.context
+    errors, short = validate_draft(draft, ctx)
+    if errors:
+        return "NOT SAVED. Fix these and call save_work_order again:\n- " + "\n- ".join(errors)
+    if short:
+        return ("NOT SAVED: WAITING ON PARTS. " + "; ".join(short) +
+                ". Do not change the draft; a planner will order the parts.")
+    wo_id = save_approved(draft, ctx)
+    return f"Saved as {wo_id} (approved)."
+
+
+DRAFT_TOOLS = [check_parts_inventory, save_work_order]

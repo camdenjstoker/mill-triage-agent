@@ -3,12 +3,16 @@
 import csv
 import logging
 import re
+from contextlib import closing
 from dataclasses import dataclass, field
 from typing import Literal
 
+from pydantic import ValidationError
+
+from triage import db
 from triage.agent import report_message
 from triage.db import DATA_DIR
-from triage.models import IntakeCheck, Report, Triage
+from triage.models import IntakeCheck, Report, Triage, WorkOrderDraft
 from triage.tools import get_asset, get_crew, get_open_work_orders
 
 log = logging.getLogger("triage")
@@ -169,3 +173,75 @@ def engineer_review(report: Report, options, why: str) -> str:
     msg = f"ENGINEER REVIEW {report.report_id} ({why}): UNVERIFIED options: {titles}"
     log.info(msg)
     return msg
+
+
+# --- Step 5: validate, save, route ---------------------------------------------
+
+
+def validate_draft(draft, ctx) -> tuple[list[str], list[str]]:
+    """Check a draft before the supervisor sees it.
+
+    Returns (errors the model must fix, parts that are short). Short parts are
+    not the model's to fix: the draft waits for a planner instead.
+    """
+    if not isinstance(draft, WorkOrderDraft):
+        try:
+            draft = WorkOrderDraft.model_validate(draft)
+        except ValidationError as e:
+            return [f"{'.'.join(map(str, err['loc']))}: {err['msg']}" for err in e.errors()], []
+    errors, short = [], []
+    with closing(db.connect()) as conn:
+        crew = conn.execute("SELECT mill FROM crew_map WHERE crew_id = ?", (draft.crew_id,)).fetchone()
+        if crew is None or crew["mill"] != ctx.mill:
+            errors.append(f"crew_id {draft.crew_id} is not a {ctx.mill} crew")
+        for line in draft.parts:
+            part = conn.execute("SELECT mill, qty_on_hand FROM parts_inventory WHERE part_id = ?",
+                                (line.part_id,)).fetchone()
+            if part is None:
+                errors.append(f"part {line.part_id} does not exist; use check_parts_inventory")
+            elif part["mill"] != ctx.mill:
+                errors.append(f"part {line.part_id} is stocked at the other mill")
+            elif part["qty_on_hand"] < line.qty:
+                short.append(f"{line.part_id}: need {line.qty}, {part['qty_on_hand']} on hand")
+    expected_source = ctx.source_wo_id or "engineer_option"
+    if draft.source != expected_source:
+        errors.append(f"source must be {expected_source}")
+    if ctx.safety_flag and not draft.loto_required:
+        errors.append("this is a safety risk: loto_required must be true")
+    return errors, short
+
+
+def draft_ready_for_supervisor(request) -> bool:
+    """HumanInTheLoopMiddleware `when`: pause only for a draft that passes validation.
+
+    A broken or parts-short draft skips the pause; save_work_order then returns
+    the problems instead of saving, so a broken draft never reaches the supervisor.
+    """
+    errors, short = validate_draft(request.tool_call["args"].get("draft", {}), request.runtime.context)
+    return not errors and not short
+
+
+def save_approved(draft: WorkOrderDraft, ctx) -> str:
+    """Insert an approved work order and its parts. Runs only after the supervisor approves."""
+    with closing(db.connect()) as conn, conn:
+        n = conn.execute("SELECT MAX(CAST(SUBSTR(wo_id, 4) AS INTEGER)) FROM work_orders").fetchone()[0]
+        wo_id = f"WO-{(n or 1000) + 1}"
+        conn.execute(
+            """INSERT INTO work_orders (wo_id, asset_id, status, priority, safety_flag, symptom,
+                                        crew_id, reported_at)
+               VALUES (?, ?, 'approved', ?, ?, ?, ?, ?)""",
+            (wo_id, ctx.asset_id, ctx.priority, int(ctx.safety_flag), draft.problem, draft.crew_id, ctx.reported_at),
+        )
+        conn.executemany("INSERT INTO work_order_parts (wo_id, part_id, qty) VALUES (?, ?, ?)",
+                         [(wo_id, p.part_id, p.qty) for p in draft.parts])
+    return wo_id
+
+
+def route_and_notify(wo_id: str, draft: WorkOrderDraft, report: Report) -> dict:
+    """Stub: post the approved order to the crew's CMMS queue and channel."""
+    crew = get_crew(draft.crew_id)
+    msg = (f"{wo_id} [{report.report_id}] {draft.title} -> {crew['cmms_queue']} "
+           f"and {crew['channel']}")
+    log.info("ROUTE %s", msg)
+    return {"wo_id": wo_id, "crew_id": draft.crew_id, "cmms_queue": crew["cmms_queue"],
+            "channel": crew["channel"], "message": msg}
