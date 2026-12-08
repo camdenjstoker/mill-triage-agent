@@ -115,3 +115,33 @@ def get_crew(crew_id: str) -> dict:
     """One crew_map row: trade, CMMS queue, channel, on-call supervisor."""
     with closing(db.connect()) as conn:
         return dict(conn.execute("SELECT * FROM crew_map WHERE crew_id = ?", (crew_id,)).fetchone())
+
+
+# --- Step 4: past fixes ------------------------------------------------------
+
+@tool
+def search_past_fixes(query: str, mill: str) -> list[dict]:
+    """Find the 3 closed work orders most similar to a problem description.
+
+    query: the problem in plain words; start with the reporter's description.
+    mill: 'pulp_paper' or 'sawmill' (only that mill's fixes are searched).
+    Each result has wo_id, asset_id, symptom, cause, fix, parts and score
+    (cosine similarity, higher is closer; above about 0.6 is usually related).
+    """
+    from triage.past_fixes import search
+
+    return search(query, mill, k=3)
+
+
+@tool
+def get_asset_history(asset_id: str) -> list[dict]:
+    """The last 10 closed work orders on one machine, newest first.
+
+    Use it to spot repeat failures (the same part failing again).
+    """
+    from triage.past_fixes import asset_history
+
+    return asset_history(asset_id)
+
+
+SEARCH_TOOLS = [search_past_fixes, get_asset_history]

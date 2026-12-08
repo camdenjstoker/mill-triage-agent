@@ -65,6 +65,16 @@ class IntakeCheck(BaseModel):
     reason: str = Field(max_length=200, description="One line the supervisor will read")
 
 
+class MatchPick(BaseModel):
+    """Search agent output: the past fix that solves THIS problem, or none."""
+
+    wo_id: str | None = Field(
+        description="wo_id of the past fix for the same failure, or null if none fits. "
+        "Same machine with a different failure is not a match."
+    )
+    reason: str = Field(max_length=200, description="One line the supervisor will read")
+
+
 class PartLine(BaseModel):
     part_id: str = Field(description="part_id from parts_inventory, e.g. 'PP-BRG-22328'")
     qty: int = Field(gt=0)

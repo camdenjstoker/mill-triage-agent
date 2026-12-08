@@ -135,3 +135,37 @@ def page_supervisor(report: Report, asset: dict, triage: Triage, why: str) -> st
            f"({report.area}) - {triage.reason} [{why}]")
     log.warning(msg)
     return msg
+
+
+# --- Step 4: match check, engineer review -------------------------------------
+
+# Floor on cosine similarity between the report and the picked fix. Measured on
+# the golden set with text-embedding-3-small: real matches scored 0.57-0.82,
+# the best no-match hits 0.38-0.55. Scores alone overlap too closely to decide,
+# so the search agent judges and this floor only rejects a weak pick.
+MATCH_FLOOR = 0.5
+
+
+def match_check(report: Report, pick, search_hits: set[str]) -> tuple[str | None, float | None, str]:
+    """Good match = the agent picked a fix it actually found, scoring above the floor."""
+    from triage.past_fixes import score_against
+
+    wo_id = pick.wo_id
+    if wo_id and wo_id.strip().lower() in ("null", "none", ""):
+        wo_id = None
+    if wo_id is None:
+        return None, None, f"no match: {pick.reason}"
+    if wo_id not in search_hits:
+        return None, None, f"no match: {wo_id} was not in the search results"
+    score = score_against(report.description, wo_id)
+    if score is None or score < MATCH_FLOOR:
+        return None, score, f"no match: {wo_id} scored {score} < {MATCH_FLOOR}"
+    return wo_id, score, pick.reason
+
+
+def engineer_review(report: Report, options, why: str) -> str:
+    """Stub: logs the hand-off. Later this is a CMMS queue for the reliability engineer."""
+    titles = "; ".join(o.title for o in options.options)
+    msg = f"ENGINEER REVIEW {report.report_id} ({why}): UNVERIFIED options: {titles}"
+    log.info(msg)
+    return msg

@@ -94,10 +94,11 @@ skills/      mill_severity.md, work_order_writer.md, safety_hazards.md,
 src/triage/  models.py (Pydantic), tools.py, rules.py (gates, routing),
              agent.py (create_agent), pipeline.py (runs the steps in order),
              db.py (mill.sqlite schema + rebuild),
+             past_fixes.py (vector store of closed orders, asset history),
              memory.py (checkpointer, store, memory tools),
              mcp_config.py (MCP servers, all off by default)
 evals/       golden_set.csv, run_intake.py (step 2), run_triage.py (step 3),
-             run_evals.py
+             run_search.py (step 4), run_evals.py
 tests/
 ```
 
@@ -140,5 +141,6 @@ AGENT_MODEL=openai:gpt-5.3-codex      uv run python tests/smoke_test.py
 uv run pytest                        # offline, no API calls
 uv run python evals/run_intake.py    # step 2 check on AGENT_MODEL
 uv run python evals/run_triage.py    # step 3 check on AGENT_MODEL
+uv run python evals/run_search.py    # step 4 check (runs the whole pipeline so far)
 uv run python evals/run_evals.py
 ```

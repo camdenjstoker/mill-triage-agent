@@ -1,6 +1,7 @@
 """Agents, built with LangChain v1 create_agent. The model comes from AGENT_MODEL,
 so the same code runs on Claude or Codex."""
 
+import json
 import os
 import sqlite3
 
@@ -9,8 +10,8 @@ from langchain.agents import create_agent
 from langchain.agents.middleware import ToolRetryMiddleware
 from langchain.chat_models import init_chat_model
 
-from triage.models import IntakeCheck, Report, Triage
-from triage.tools import INTAKE_TOOLS, read_skill
+from triage.models import IntakeCheck, MatchPick, Report, Triage, TroubleshootOptions
+from triage.tools import INTAKE_TOOLS, SEARCH_TOOLS, read_skill
 
 INTAKE_PROMPT = """\
 You check new equipment reports from a pulp and paper mill and a sawmill.
@@ -93,3 +94,77 @@ def report_message(report: Report) -> str:
         f"Reporter ticked Urgent: {'yes' if report.reporter_says_urgent else 'no'}\n"
         f"Description: {report.description}"
     )
+
+
+# --- Step 4: search past fixes, propose 3 options ------------------------------
+
+SEARCH_PROMPT = """\
+You find how a reported problem was fixed before, in a pulp and paper mill
+and a sawmill.
+
+1. Call search_past_fixes with the reporter's description and the report's mill.
+2. Call get_asset_history for the asset to see repeat failures.
+3. Pick the ONE past fix whose failure is the same as this report's, so the
+   same fix would likely work again. A fix on the same machine for a
+   different failure is not a match. If nothing fits, return null; an
+   engineer will then work the problem, which is better than a wrong fix.
+
+Only pick a wo_id that a tool returned.
+"""
+
+
+def build_search_agent(model=None):
+    """Agent that searches past fixes and picks the one that fits, or none."""
+    return create_agent(
+        model or get_model(),
+        tools=SEARCH_TOOLS,
+        system_prompt=SEARCH_PROMPT,
+        response_format=MatchPick,
+        middleware=[ToolRetryMiddleware(max_retries=2, retry_on=(sqlite3.OperationalError,), initial_delay=0.5)],
+        name="search",
+    )
+
+
+OPTIONS_PROMPT = """\
+You propose troubleshooting options to a mill engineer, following the
+skill(s) below.
+
+{skills}
+"""
+
+
+def build_options_agent(model=None, safety: bool = False):
+    """Agent that proposes exactly 3 unverified options.
+
+    Code picks the skills by path (practice 3.6): troubleshoot_3_options
+    always, safety_hazards on the safety path once it is written.
+    """
+    names = ["troubleshoot_3_options"] + (["safety_hazards"] if safety else [])
+    skills = []
+    for name in names:
+        try:
+            skills.append(read_skill(name))
+        except ValueError:  # skill file still empty
+            pass
+    return create_agent(
+        model or get_model(),
+        tools=[],
+        system_prompt=OPTIONS_PROMPT.format(skills="\n\n".join(skills)),
+        response_format=TroubleshootOptions,
+        name="options_safety" if safety else "options",
+    )
+
+
+def options_message(report: Report, asset: dict, triage: Triage, history: list[dict],
+                    near_misses: list[dict], controls: list[str]) -> str:
+    """Only what the options step needs: report, asset, triage, history, close-but-wrong fixes."""
+    parts = [
+        classify_message(report, asset),
+        f"Triage: {triage.severity}, category {triage.category}, safety {'yes' if triage.safety_flag else 'no'}. {triage.reason}",
+    ]
+    if controls:
+        parts.append("Required safety controls (put these first):\n" + "\n".join(f"- {c}" for c in controls))
+    parts.append("Asset history (newest first):\n" + json.dumps(history, indent=1))
+    if near_misses:
+        parts.append("Closest past fixes, judged NOT a match for this problem:\n" + json.dumps(near_misses, indent=1))
+    return "\n\n".join(parts)
