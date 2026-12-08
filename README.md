@@ -95,7 +95,7 @@ Demo settings in `.env`: `DEMO_PASSCODE` (sent as the `X-Demo-Passcode` header; 
 
 ## Web app
 
-`web/` is the React frontend (Vite, TypeScript, Tailwind, TanStack Query, React Router), in the light, GitHub-like look of mockup A. Run it next to the API:
+`web/` is the React frontend (Vite, TypeScript, Tailwind, TanStack Query, React Router), in palette 12 (warm timber neutrals, steel-cyan accent) with light, dark and auto themes. Run it next to the API:
 
 ```bash
 uv run uvicorn triage.api:app --reload   # terminal 1: the API on :8000
@@ -110,6 +110,30 @@ cd web && npm install && npm run dev     # terminal 2: http://localhost:5173 (/a
 | Open work orders (`/work-orders`) | Open orders; close one out with the crew's notes to make a new past fix |
 | Past fixes (`/past-fixes`) | Closed orders, searchable the way a reporter would say it |
 | Scorecard (`/scorecard`) | The newest eval results per model, with misses ranked by how often they happen |
+
+## Deploy (Railway)
+
+One service runs everything: the `Dockerfile` builds the React app, then runs FastAPI, which serves the API and the built frontend on the same origin. SQLite lives on a Railway volume, so runs, work orders and paused threads survive redeploys. `railway.json` sets the Dockerfile builder and the `/api/health` check.
+
+1. In Railway: **New project → Deploy from GitHub repo** and pick this repo (deploy branch: `main`, or `build-steps` until it's merged).
+2. **Add a volume** to the service, mounted at `/data`. The app finds it through `RAILWAY_VOLUME_MOUNT_PATH`; on first start it builds `mill.sqlite` there from the seed CSVs.
+3. **Variables** on the service:
+
+   | Variable | Value |
+   | --- | --- |
+   | `OPENAI_API_KEY` | your key (and `ANTHROPIC_API_KEY` for Claude) |
+   | `AGENT_MODEL` | e.g. `openai:gpt-5.3-codex` |
+   | `DEMO_PASSCODE` | required: the image refuses to start without it |
+   | `DEMO_DAILY_RUNS` | optional, new reports per day (default 50) |
+
+4. **Settings → Networking → Generate domain**, then open it and enter the passcode.
+
+Keep one replica (a volume can't be shared). Test the same image locally:
+
+```bash
+docker build -t mill-triage .
+docker run -p 8000:8000 --env-file .env -e DEMO_PASSCODE=pick-one -e RAILWAY_VOLUME_MOUNT_PATH=/data -v mill-data:/data mill-triage
+```
 
 ## Build plan
 
@@ -158,7 +182,8 @@ src/triage/  models.py (Pydantic), tools.py, rules.py (gates, routing),
              memory.py (checkpointer, store, memory tools),
              api.py (FastAPI backend), runs.py (the app's run index and JSON views),
              mcp_config.py (MCP servers, all off by default)
-web/         React frontend (Vite)
+web/         React frontend (Vite); FastAPI serves web/dist in production
+Dockerfile, railway.json   the Railway deploy (one service + a volume)
 evals/       golden_set.csv, run_intake.py (step 2), run_triage.py (step 3),
              run_search.py (step 4),
              run_draft.py (step 5),

@@ -1,0 +1,13 @@
+# Secrets never go in the image: Railway passes them as variables.
+.env
+.env.*
+.git
+.venv
+**/__pycache__
+.pytest_cache
+.ipynb_checkpoints
+data/*.sqlite*
+data/app
+web/node_modules
+web/dist
+tests

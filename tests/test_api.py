@@ -111,3 +111,32 @@ def test_scorecard_reads_results(client):
     cards = client.get("/api/scorecard").json()
     codex = next(c for c in cards if "codex" in c["model"])
     assert codex["checks"]["fix"]["total"] > 0 and codex["runs"] >= 1
+
+
+def test_serves_frontend(tmp_path, monkeypatch):
+    """The built React app: files as they are, page routes get index.html, /api stays the API."""
+    dist = tmp_path / "dist"
+    (dist / "assets").mkdir(parents=True)
+    (dist / "index.html").write_text("<div id=root></div>")
+    (dist / "assets" / "index-abc123.js").write_text("console.log(1)")
+    (tmp_path / "secret.txt").write_text("no")
+    monkeypatch.setenv("WEB_DIST", str(dist))
+    monkeypatch.delenv("DEMO_PASSCODE", raising=False)
+    with TestClient(create_app(lambda: Services(None, None))) as c:
+        page = c.get("/runs/R-0001:abc")
+        assert page.status_code == 200 and "root" in page.text and page.headers["cache-control"] == "no-cache"
+        js = c.get("/assets/index-abc123.js")
+        assert js.text == "console.log(1)" and "immutable" in js.headers["cache-control"]
+        assert c.get("/api/nope").status_code == 404
+        assert c.get("/api/health").json()["ok"]
+        assert "no" != c.get("/..%2Fsecret.txt").text
+
+
+def test_deploy_needs_passcode(monkeypatch):
+    from triage.api import default_services
+
+    monkeypatch.setenv("REQUIRE_DEMO_PASSCODE", "1")
+    monkeypatch.delenv("DEMO_PASSCODE", raising=False)
+    monkeypatch.setattr("triage.api.load_dotenv", lambda: None)
+    with pytest.raises(RuntimeError, match="DEMO_PASSCODE"):
+        default_services()

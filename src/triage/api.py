@@ -9,8 +9,13 @@ keeps API spend to one report at a time.
 
 Demo guards (env): DEMO_PASSCODE (sent as the X-Demo-Passcode header; unset =
 open), DEMO_DAILY_RUNS (new reports per day, default 50). APP_DATA_DIR holds
-the app's mill.sqlite and memory.sqlite (default data/app; a Railway volume
-in production), so evals never touch the app's data.
+the app's mill.sqlite and memory.sqlite (default: the Railway volume's mount
+path if there is one, else data/app), so evals never touch the app's data.
+REQUIRE_DEMO_PASSCODE=1 (set in the Dockerfile) refuses to start without a
+passcode, so a public deploy can't spend API credits for anyone who finds it.
+
+When web/dist exists (npm run build, or the Docker image), the same app also
+serves the React frontend, so production is one service on one origin.
 """
 
 import csv
@@ -26,6 +31,7 @@ from typing import Literal
 from dotenv import load_dotenv
 from fastapi import APIRouter, Depends, FastAPI, HTTPException, Query
 from fastapi.middleware.cors import CORSMiddleware
+from fastapi.responses import FileResponse
 from fastapi.security import APIKeyHeader
 from pydantic import BaseModel, Field, ValidationError
 
@@ -33,6 +39,7 @@ from triage import db, past_fixes, pipeline, runs
 from triage.models import Mill, Report
 
 ROOT = Path(__file__).resolve().parents[2]
+WEB_DIST = ROOT / "web" / "dist"
 RESULTS_DIR = ROOT / "evals" / "results"
 
 
@@ -53,7 +60,10 @@ def default_services() -> Services:
     from triage.memory import open_memory
 
     load_dotenv()
-    data_dir = Path(os.environ.get("APP_DATA_DIR", ROOT / "data" / "app"))
+    if os.environ.get("REQUIRE_DEMO_PASSCODE") == "1" and not os.environ.get("DEMO_PASSCODE"):
+        raise RuntimeError("Set DEMO_PASSCODE: this deploy runs paid models and must not be open")
+    data_dir = Path(os.environ.get("APP_DATA_DIR") or os.environ.get("RAILWAY_VOLUME_MOUNT_PATH")
+                    or ROOT / "data" / "app")
     data_dir.mkdir(parents=True, exist_ok=True)
     db.DB_PATH = data_dir / "mill.sqlite"
     if not db.DB_PATH.exists():
@@ -261,7 +271,26 @@ def create_app(setup=default_services) -> FastAPI:
         return {"ok": True}
 
     app.include_router(api)
+    serve_frontend(app, Path(os.environ.get("WEB_DIST", WEB_DIST)))
     return app
+
+
+def serve_frontend(app: FastAPI, dist: Path) -> None:
+    """The built React app: real files as they are, any other path gets index.html
+    so React Router can draw the page. Unknown /api paths stay 404s."""
+    if not (dist / "index.html").is_file():
+        return
+    root = dist.resolve()
+
+    @app.get("/{path:path}", include_in_schema=False)
+    def frontend(path: str):
+        if path == "api" or path.startswith("api/"):
+            raise HTTPException(404, "Not found")
+        file = (root / path).resolve()
+        if path and file.is_file() and file.is_relative_to(root):
+            hashed = file.parent.name == "assets"  # Vite puts a content hash in these names
+            return FileResponse(file, headers={"Cache-Control": "public, max-age=31536000, immutable"} if hashed else None)
+        return FileResponse(root / "index.html", headers={"Cache-Control": "no-cache"})
 
 
 CHECKS = ["severity", "p1_paged", "safety", "stop", "fix", "crew", "approved"]
