@@ -1,0 +1,107 @@
+"""The mill's data: data/mill.sqlite, rebuilt from the seed CSVs in data/.
+
+The CSVs are the source of truth you edit. This file builds a fresh database
+from them, so every eval run starts from the same data. Agent tools read and
+write the database; nothing writes back to the CSVs.
+
+Rebuild:  uv run python -m triage.db
+"""
+
+import csv
+import sqlite3
+from pathlib import Path
+
+DATA_DIR = Path(__file__).resolve().parents[2] / "data"
+DB_PATH = DATA_DIR / "mill.sqlite"
+
+SCHEMA = """
+CREATE TABLE crew_map (
+    crew_id            TEXT PRIMARY KEY,
+    mill               TEXT NOT NULL CHECK (mill IN ('pulp_paper', 'sawmill')),
+    trade              TEXT NOT NULL CHECK (trade IN ('millwright', 'electrical', 'instrumentation', 'saw_filer')),
+    cmms_queue         TEXT NOT NULL,
+    channel            TEXT NOT NULL,
+    on_call_supervisor TEXT NOT NULL
+);
+
+CREATE TABLE assets (
+    asset_id     TEXT PRIMARY KEY,
+    mill         TEXT NOT NULL CHECK (mill IN ('pulp_paper', 'sawmill')),
+    area         TEXT NOT NULL,
+    name         TEXT NOT NULL,
+    asset_type   TEXT NOT NULL,
+    criticality  TEXT NOT NULL CHECK (criticality IN ('A', 'B', 'C')),
+    crew_id      TEXT NOT NULL REFERENCES crew_map (crew_id)
+);
+
+CREATE TABLE parts_inventory (
+    part_id            TEXT PRIMARY KEY,
+    description        TEXT NOT NULL,
+    mill               TEXT NOT NULL CHECK (mill IN ('pulp_paper', 'sawmill')),
+    qty_on_hand        INTEGER NOT NULL CHECK (qty_on_hand >= 0),
+    min_qty            INTEGER NOT NULL DEFAULT 0,
+    storeroom_location TEXT NOT NULL
+);
+
+-- Open and past work orders in one table: status tells them apart.
+-- Past fixes = status 'closed'; duplicates check = status 'open'.
+CREATE TABLE work_orders (
+    wo_id        TEXT PRIMARY KEY,
+    asset_id     TEXT NOT NULL REFERENCES assets (asset_id),
+    status       TEXT NOT NULL CHECK (status IN ('open', 'closed')),
+    priority     TEXT NOT NULL CHECK (priority IN ('P1', 'P2', 'P3', 'P4')),
+    safety_flag  INTEGER NOT NULL DEFAULT 0 CHECK (safety_flag IN (0, 1)),
+    symptom      TEXT NOT NULL,
+    cause        TEXT,
+    fix          TEXT,
+    crew_id      TEXT NOT NULL REFERENCES crew_map (crew_id),
+    reported_at  TEXT NOT NULL,
+    closed_at    TEXT
+);
+
+-- Parts used (closed orders) or needed (open orders), one row per part.
+CREATE TABLE work_order_parts (
+    wo_id    TEXT NOT NULL REFERENCES work_orders (wo_id),
+    part_id  TEXT NOT NULL REFERENCES parts_inventory (part_id),
+    qty      INTEGER NOT NULL CHECK (qty > 0),
+    PRIMARY KEY (wo_id, part_id)
+);
+"""
+
+# Load order matters: a table loads after the tables it references.
+TABLES = ["crew_map", "assets", "parts_inventory", "work_orders", "work_order_parts"]
+
+
+def connect(db_path: Path = DB_PATH) -> sqlite3.Connection:
+    """Open the mill database with foreign keys on and rows usable as dicts."""
+    conn = sqlite3.connect(db_path)
+    conn.row_factory = sqlite3.Row
+    conn.execute("PRAGMA foreign_keys = ON")
+    return conn
+
+
+def build(db_path: Path = DB_PATH, csv_dir: Path = DATA_DIR) -> dict[str, int]:
+    """Delete the database and rebuild it from the seed CSVs. Returns row counts."""
+    db_path.unlink(missing_ok=True)
+    conn = connect(db_path)
+    counts = {}
+    with conn:
+        conn.executescript(SCHEMA)
+        for table in TABLES:
+            with open(csv_dir / f"{table}.csv", newline="", encoding="utf-8") as f:
+                rows = [{k: (v or None) for k, v in row.items()} for row in csv.DictReader(f)]
+            if rows:
+                cols = list(rows[0])
+                conn.executemany(
+                    f"INSERT INTO {table} ({', '.join(cols)}) VALUES ({', '.join('?' * len(cols))})",
+                    [tuple(r[c] for c in cols) for r in rows],
+                )
+            counts[table] = len(rows)
+    conn.close()
+    return counts
+
+
+if __name__ == "__main__":
+    for table, n in build().items():
+        print(f"{table:18} {n} rows")
+    print(f"Built {DB_PATH}")

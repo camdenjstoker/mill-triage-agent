@@ -6,6 +6,10 @@ It runs on either **Claude (Opus 5.5)** or an **OpenAI Codex model**, switched b
 
 Design whiteboard (diagram, tools and skills guide, data shapes, build map): https://claude.ai/artifact/H5LPSVoiewchEMtdmtLEHw
 
+LangChain build plan (step-by-step instructions, docs links, done-when tests): https://claude.ai/artifact/SgehR5gAZAKEv2aM4LYQsH
+
+Built with LangChain v1 `create_agent` (tools, middleware, structured output). There are no custom LangGraph graphs; LangGraph appears only as the checkpointer that human approval needs. Control flow (gates, checks, routing) is plain Python. The LLM only does what needs judgment: classify, search, draft, propose.
+
 ## How it works
 
 1. **Intake** (code): validate the web form, look up the asset, check for an open duplicate.
@@ -30,24 +34,104 @@ Design whiteboard (diagram, tools and skills guide, data shapes, build map): htt
 | `check_parts_inventory` | Parts on hand and storeroom location |
 | `load_skill` | Loads one skill's instructions when a step needs it |
 | `save_work_order` | Saves the approved order (pauses for human approval) |
+| `recall_asset_notes` | Lessons saved from earlier conversations about this machine |
+| `save_asset_note` | Saves one short lesson about a machine for future reports |
+
+## Memory
+
+Both kinds of memory live in one SQLite file, `data/memory.sqlite` (gitignored), set up in [src/triage/memory.py](src/triage/memory.py). They work the same on Claude and Codex.
+
+| Kind | LangChain piece | Scope | What it holds |
+| --- | --- | --- | --- |
+| Short-term | `SqliteSaver` checkpointer | One report (`thread_id` = report ID) | Every message and tool call in that report's conversation. This is the chat record, and human approval needs it to pause and resume. |
+| Long-term | `SqliteStore` | All reports | Short notes per machine, namespace `("assets", <asset_id>)`, read and written by the agent's memory tools |
+
+Read a report's history with `get_history(agent, report_id)`. Docs: [Short-term memory](https://docs.langchain.com/oss/python/langchain/short-term-memory), [Long-term memory](https://docs.langchain.com/oss/python/langchain/long-term-memory).
 
 ## Skills
 
 `mill_severity`, `work_order_writer`, `safety_hazards`, `troubleshoot_3_options`, `closeout_summary`
 
-## Build map
+## Build plan
 
-1. **Fake the mill:** CSVs for assets, past and open work orders, safety rules, crew map, parts. Hand-label 30 test reports (golden set).
-2. **One model, one tool:** `create_agent` + `lookup_asset` on both Claude and Codex.
-3. **Classify + safety:** severity skill, safety gate, emergency check.
-4. **Search + match check:** past fixes, asset history, the no-match path.
-5. **Draft, approve, route:** schema, parts check, human approval, routing.
-6. **Close-out + grade:** run the golden set on both models and compare.
+Each step ends with a test, so the agent works end to end before the next piece is added. Full instructions are in the [build plan](https://claude.ai/artifact/SgehR5gAZAKEv2aM4LYQsH).
+
+| Step | What gets built | Done when |
+| --- | --- | --- |
+| 0. Setup and model swap | uv project, `.env`, `init_chat_model(AGENT_MODEL)`, `smoke_test.py` | Smoke test passes on both models by changing only `AGENT_MODEL` |
+| 1. Fake the mill + golden set | Seed CSVs in `data/` → `mill.sqlite`, Pydantic models (`Report`, `Triage`, `WorkOrder`, `PastFix`), 30 labeled reports (5 no-match, 3 emergencies) | A mill tech would believe the data; every golden row has an expected answer |
+| 2. First agent, first tools | `lookup_asset`, `find_open_work_orders`, `create_agent`, `intake()`, `ToolRetryMiddleware` | Right asset on both models; unknown asset ID returns "not found", not an error |
+| 3. Classify + safety | `mill_severity` skill, `load_skill`, `response_format=Triage`, `safety_gate()`, `emergency_check()` | Every golden emergency is paged; severity matches on 25 of 30 |
+| 4. Past fixes + match check | `InMemoryVectorStore` of past fixes, `search_past_fixes` (k=3), `get_asset_history`, `match_check()`, 3-options agent | Right fix in top 3 for 8 of 10; all 5 no-match cases go to an engineer |
+| 5. Draft, approve, route | `response_format=WorkOrder`, `validate_draft()`, `HumanInTheLoopMiddleware` on `save_work_order`, `route_and_notify()` | Nothing saves without approval; a rejected draft comes back changed; every report reaches the right crew |
+| 6. Close-out + evals | `closeout_summary` agent, optional LangSmith tracing, `evals/run_evals.py` on both models, scorecard | You can say which model wins and why, with numbers |
+
+## Mill data
+
+The CSVs in `data/` are the seed data you edit. `uv run python -m triage.db` rebuilds `data/mill.sqlite` from them, and the agent's tools read and write that database. Rebuilding gives every eval run the same starting data. The database is gitignored because it can always be rebuilt. Open it in VS Code with the SQLite Viewer extension.
+
+| Table (seed CSV) | One row per | Allowed values |
+| --- | --- | --- |
+| `crew_map` | Crew | `mill`: `pulp_paper`, `sawmill`; `trade`: `millwright`, `electrical`, `instrumentation`, `saw_filer` |
+| `assets` | Machine, with its default crew | `criticality`: `A`, `B`, `C` |
+| `parts_inventory` | Storeroom part | `qty_on_hand` ≥ 0 |
+| `work_orders` | Work order, open or closed (closed ones are the past fixes) | `status`: `open`, `closed`; `priority`: `P1`–`P4`; `safety_flag`: `0`, `1` |
+| `work_order_parts` | Part on a work order | `qty` > 0 |
+
+Foreign keys are enforced, so a row that names an unknown asset, crew or part fails the rebuild. `safety_rules.csv` stays a plain CSV because it is fixed reference text, not data the agent changes.
+
+## Layout
+
+```
+data/        seed CSVs (above), safety_rules.csv
+             mill.sqlite, memory.sqlite (built, gitignored)
+skills/      mill_severity.md, work_order_writer.md, safety_hazards.md,
+             troubleshoot_3_options.md, closeout_summary.md
+src/triage/  models.py (Pydantic), tools.py, rules.py (gates, routing),
+             agent.py (create_agent), pipeline.py (runs the steps in order),
+             db.py (mill.sqlite schema + rebuild),
+             memory.py (checkpointer, store, memory tools),
+             mcp_config.py (MCP servers, all off by default)
+evals/       golden_set.csv, run_evals.py
+tests/
+```
 
 ## v2 backlog
 
-`get_manual_section`, `get_sensor_readings`, `ask_reporter`, `check_shutdown_calendar`. Add one only when an eval failure points to it.
+`get_manual_section`, `get_sensor_readings` (via the `mill_sensors` MCP server below), `ask_reporter`, `check_shutdown_calendar`. Add one only when an eval failure points to it.
+
+## MCP servers
+
+The agent can load extra tools from MCP servers through LangChain's [`MCPAdapter`](https://docs.langchain.com/oss/python/langchain/mcp) (beta), on Claude and Codex alike. The servers are listed in [src/triage/mcp_config.py](src/triage/mcp_config.py). All start disabled, so the agent runs on its own tools until an eval failure calls for one.
+
+| Server | Role | Status |
+| --- | --- | --- |
+| `mill_sensors` | Fake vibration, temperature and motor amps per asset (`get_sensor_readings`) | Planned: build with FastMCP after step 6 |
+| `opcua` | Live readings from the plant's [OPC UA](https://mcpservers.org/servers/industriagents/opcua-mcp) server, read-only | Production path, replaces `mill_sensors` |
+| `pi_historian` | Sensor history from AVEVA PI via [HighByte](https://www.automation.com/article/highbyte-industrial-mcp-server-agentic-ai) | Production path, replaces `mill_sensors` |
+| `maintainx` | Real work orders and assets in a CMMS ([community server](https://lobehub.com/vi-VN/mcp/davidee-alt-maintainx-mcp-server)) | Production path, replaces `mill.sqlite` |
+
+**Production path:** the class version fakes the mill with `mill.sqlite` and `mill_sensors`. In a real mill, a CMMS MCP would replace the database and an OPC UA or PI MCP would replace the fake sensors, with no change to the agent's flow.
+
+**For development, not the agent:** the official [LangSmith MCP](https://docs.langchain.com/langsmith/langsmith-mcp-server) lets Claude Code read your traces and run experiments in step 6. Add it to Claude Code with `claude mcp add langsmith -e LANGSMITH_API_KEY=<key> -- uvx langsmith-mcp-server`.
 
 ## Setup
 
-Copy `.env.example` to `.env` and add your API keys. Never commit `.env`.
+Requires [uv](https://docs.astral.sh/uv/getting-started/installation/).
+
+```bash
+uv sync                      # create .venv from uv.lock
+cp .env.example .env         # then add ANTHROPIC_API_KEY, OPENAI_API_KEY, AGENT_MODEL
+uv run python -m triage.db   # build data/mill.sqlite from the CSVs
+```
+
+Never commit `.env`.
+
+Run on either model:
+
+```bash
+AGENT_MODEL=anthropic:claude-opus-5-5 uv run python tests/smoke_test.py
+AGENT_MODEL=openai:gpt-5.3-codex      uv run python tests/smoke_test.py
+uv run pytest
+uv run python evals/run_evals.py
+```
