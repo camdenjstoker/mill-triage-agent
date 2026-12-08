@@ -1,10 +1,15 @@
 """Runs the steps in order. Each step is either code (rules.py) or one agent.
 
     intake -> classify -> safety gate -> emergency check     (steps 2-3)
-      no safety risk -> search past fixes -> match check     (step 4)
-          match    -> "draft" (step 5 picks up here)
-          no match -> 3 options (unverified) -> engineer review
-      safety risk, not an emergency -> 3 options (safety) -> engineer review
+      emergency -> page the supervisor and stop
+      otherwise -> search past fixes -> match check          (step 4)
+          match    -> "draft" (step 5 picks up here); a safety risk
+                      carries its required controls, to go first
+          no match -> 3 options (unverified) -> engineer review,
+                      with the safety skill and controls on a safety risk
+
+A safety risk with a known fix is drafted from that fix, controls first,
+instead of going to the engineer as unverified options.
 """
 
 import json
@@ -48,6 +53,7 @@ class RunResult:
     match_wo_id: str | None = None   # set when outcome is "draft"
     match_score: float | None = None
     search_hits: list[str] = field(default_factory=list)  # every wo_id the search agent saw
+    safety_controls: list[str] = field(default_factory=list)  # required_controls of matched safety rules
     options: TroubleshootOptions | None = None
     messages: dict = field(default_factory=dict)  # agent name -> its messages, for evals
 
@@ -95,9 +101,8 @@ def run_report(data: dict, agents: Agents) -> RunResult:
             run.outcome, run.why = "paged", why
             run.page = page_supervisor(report, asset, run.triage, why)
             return run
-        # Safety risk, not an emergency: 3 options with the safety controls first
-        return propose_options(run, agents.options_safety, f"safety risk: {gate.why}",
-                               controls=[r["required_controls"] for r in gate.rules])
+        # Safety risk, not an emergency: search like any report, controls go first
+        run.safety_controls = [r["required_controls"] for r in gate.rules]
 
     # 4. Search past fixes (search agent), then the match check (code)
     result = ask(agents.search, report_message(report))
@@ -108,6 +113,9 @@ def run_report(data: dict, agents: Agents) -> RunResult:
     if wo_id:
         run.outcome, run.match_wo_id, run.why = "draft", wo_id, why
         return run
+    if gate.safety_risk:
+        return propose_options(run, agents.options_safety, f"safety risk ({gate.why}), {why}",
+                               controls=run.safety_controls)
     return propose_options(run, agents.options, why)
 
 

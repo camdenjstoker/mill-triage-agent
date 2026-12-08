@@ -14,7 +14,7 @@ Built with LangChain v1 `create_agent` (tools, middleware, structured output). T
 
 1. **Intake** (code): validate the web form, look up the asset, check for an open duplicate.
 2. **Classify severity** (LLM + `mill_severity` skill): P1–P4 plus a separate safety flag. A ticked "Urgent" box rules out P4.
-3. **Safety gate** (code): safety risk → **Emergency?** check. A true emergency pages the on-call supervisor and stops. Other safety risks go to *Propose 3 options*.
+3. **Safety gate** (code): safety risk → **Emergency?** check. A true emergency pages the on-call supervisor and stops. Other safety risks continue to the search with their required safety controls attached: a known fix is drafted with the controls first, and no match goes to *Propose 3 options* with the safety skill.
 4. **Search past fixes** (LLM + `search_past_fixes`, `get_asset_history`).
 5. **Good match?** (code): match → *Draft work order*. No match → *Propose 3 options* (marked unverified) → engineer review.
 6. **Draft work order** (LLM + `work_order_writer`, `safety_hazards`, `check_parts_inventory`).

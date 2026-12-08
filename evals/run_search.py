@@ -69,8 +69,8 @@ def main():
             n["pick"] += got_fix == exp_fix
             ok = "ok  " if got_fix == exp_fix else "MISS"
             line += f"  {ok} fix {exp_fix}->{got_fix} (score {res.match_score}) top3={top3}"
-        elif res.outcome == "engineer":
-            line += f"  safety path, expected fix {exp_fix}"
+            if res.gate.safety_risk:
+                line += f"  [safety: {len(res.safety_controls)} control(s) first]"
         print(line + (f"  | {res.why}" if res.outcome == "engineer" else ""))
 
     print(f"\nRight fix in top 3:        {n['top3']}/{n['top3_n']}   (target 8 of 10)")
