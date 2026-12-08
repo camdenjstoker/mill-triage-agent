@@ -74,16 +74,20 @@ CREATE TABLE work_order_parts (
 TABLES = ["crew_map", "assets", "parts_inventory", "work_orders", "work_order_parts"]
 
 
-def connect(db_path: Path = DB_PATH) -> sqlite3.Connection:
-    """Open the mill database with foreign keys on and rows usable as dicts."""
-    conn = sqlite3.connect(db_path)
+def connect(db_path: Path | None = None) -> sqlite3.Connection:
+    """Open the mill database with foreign keys on and rows usable as dicts.
+
+    DB_PATH is read at call time, so tests can point it at a temp file.
+    """
+    conn = sqlite3.connect(db_path or DB_PATH)
     conn.row_factory = sqlite3.Row
     conn.execute("PRAGMA foreign_keys = ON")
     return conn
 
 
-def build(db_path: Path = DB_PATH, csv_dir: Path = DATA_DIR) -> dict[str, int]:
+def build(db_path: Path | None = None, csv_dir: Path = DATA_DIR) -> dict[str, int]:
     """Delete the database and rebuild it from the seed CSVs. Returns row counts."""
+    db_path = db_path or DB_PATH
     db_path.unlink(missing_ok=True)
     conn = connect(db_path)
     counts = {}

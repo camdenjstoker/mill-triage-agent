@@ -55,6 +55,16 @@ class Triage(BaseModel):
     confidence: Confidence
 
 
+class IntakeCheck(BaseModel):
+    """Intake agent output: is this report a repeat of an open work order?"""
+
+    duplicate_of: str | None = Field(
+        description="wo_id of the open order that describes the SAME problem, or null. "
+        "An open order on the same machine for a different problem is not a duplicate."
+    )
+    reason: str = Field(max_length=200, description="One line the supervisor will read")
+
+
 class PartLine(BaseModel):
     part_id: str = Field(description="part_id from parts_inventory, e.g. 'PP-BRG-22328'")
     qty: int = Field(gt=0)
