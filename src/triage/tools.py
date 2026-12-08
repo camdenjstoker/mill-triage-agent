@@ -70,3 +70,38 @@ def find_open_work_orders(asset_id: str) -> dict:
 
 
 INTAKE_TOOLS = [lookup_asset, find_open_work_orders]
+
+
+# --- Skills: markdown instructions loaded only when a step needs them ---------
+
+SKILLS_DIR = db.DATA_DIR.parent / "skills"
+
+# One line per skill, shown in the system prompt so the model knows what to load.
+SKILLS = {
+    "mill_severity": "P1-P4 definitions for both mills, the Urgent rule, safety flag, examples",
+    "work_order_writer": "Work order format and rules",
+    "safety_hazards": "LOTO points, permits and hazards by area",
+    "troubleshoot_3_options": "How to give 3 ranked troubleshooting options",
+    "closeout_summary": "Turning close-out notes into a past-fix record",
+}
+
+
+def skills_prompt(names: list[str]) -> str:
+    """The skills list for one agent's system prompt: only the skills that step uses."""
+    return "\n".join(f"- {n}: {SKILLS[n]}" for n in names)
+
+
+@tool
+def load_skill(name: str) -> str:
+    """Load one skill's instructions by name. Call this before the step that needs it."""
+    path = SKILLS_DIR / f"{name}.md"
+    if name not in SKILLS or not path.exists():
+        return f"No skill named {name!r}. Available: {', '.join(SKILLS)}"
+    text = path.read_text(encoding="utf-8").strip()
+    return text or f"Skill {name} is not written yet."
+
+
+def get_crew(crew_id: str) -> dict:
+    """One crew_map row: trade, CMMS queue, channel, on-call supervisor."""
+    with closing(db.connect()) as conn:
+        return dict(conn.execute("SELECT * FROM crew_map WHERE crew_id = ?", (crew_id,)).fetchone())

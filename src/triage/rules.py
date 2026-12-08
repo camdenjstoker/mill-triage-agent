@@ -1,11 +1,17 @@
 """Plain-Python control flow: gates, checks and routing. No LLM decides here."""
 
+import csv
+import logging
+import re
 from dataclasses import dataclass, field
 from typing import Literal
 
 from triage.agent import report_message
-from triage.models import IntakeCheck, Report
-from triage.tools import get_asset, get_open_work_orders
+from triage.db import DATA_DIR
+from triage.models import IntakeCheck, Report, Triage
+from triage.tools import get_asset, get_crew, get_open_work_orders
+
+log = logging.getLogger("triage")
 
 
 @dataclass
@@ -42,3 +48,87 @@ def intake(data: dict, agent) -> IntakeResult:
     if check.duplicate_of:
         reason = f"Ignored made-up duplicate_of={check.duplicate_of}: not an open order on this asset. {reason}"
     return IntakeResult(report, "new", asset, None, reason, result["messages"])
+
+
+# --- Step 3: Urgent rule, safety gate, emergency check ------------------------
+
+
+def apply_urgent_rule(triage: Triage, report: Report) -> Triage:
+    """A ticked Urgent box rules out P4, whatever the model said."""
+    if report.reporter_says_urgent and triage.severity == "P4":
+        return triage.model_copy(update={"severity": "P3", "reason": f"[Urgent ticked: P4 raised to P3] {triage.reason}"})
+    return triage
+
+
+def load_safety_rules() -> list[dict]:
+    with open(DATA_DIR / "safety_rules.csv", newline="", encoding="utf-8") as f:
+        return list(csv.DictReader(f))
+
+
+def matching_safety_rules(report: Report) -> list[dict]:
+    """Safety rules for this mill whose trigger words appear in the description."""
+    text = report.description.lower()
+    return [
+        rule for rule in load_safety_rules()
+        if rule["mill"] in (report.mill, "both")
+        and any(w.strip().lower() in text for w in rule["trigger_words"].split(";") if w.strip())
+    ]
+
+
+@dataclass
+class GateResult:
+    safety_risk: bool
+    rules: list[dict]  # matched safety rules: their required_controls go to later steps
+    why: str
+
+
+def safety_gate(report: Report, triage: Triage) -> GateResult:
+    """Safety risk if the model flagged it, rated it P1, OR a safety rule's words match.
+
+    The rule match is the code backstop: it catches a hazard even when the
+    model misses it.
+    """
+    rules = matching_safety_rules(report)
+    reasons = []
+    if triage.safety_flag:
+        reasons.append("model flagged safety")
+    if triage.severity == "P1":
+        reasons.append("rated P1")
+    if rules:
+        reasons.append("matched " + ", ".join(r["rule_id"] for r in rules))
+    return GateResult(bool(reasons), rules, "; ".join(reasons) or "no safety risk")
+
+
+# Words that mean a person is hurt or exposed right now. A clause with a
+# negation ("nobody hurt") does not count.
+PERSON_HARM = re.compile(
+    r"\b(hurt|injur\w*|bleeding|unconscious|can'?t breathe|throats?|burned|"
+    r"on (his|her|their) (arm|hand|face|leg)|fire|flames)\b"
+)
+NEGATION = re.compile(r"\b(nobody|no one|no-one|not|no)\b")
+
+
+def person_harmed(text: str) -> bool:
+    clauses = re.split(r"[.,;!?]", text.lower())
+    return any(PERSON_HARM.search(c) and not NEGATION.search(c) for c in clauses)
+
+
+def emergency_check(report: Report, triage: Triage, gate: GateResult) -> tuple[bool, str]:
+    """Emergency if the model said P1, or a safety rule matched AND a person is harmed.
+
+    The second half is the code backstop for a P1 the model under-rated.
+    """
+    if triage.severity == "P1":
+        return True, "rated P1"
+    if gate.rules and person_harmed(report.description):
+        return True, f"backstop: {gate.rules[0]['rule_id']} with a person harmed"
+    return False, "not an emergency"
+
+
+def page_supervisor(report: Report, asset: dict, triage: Triage, why: str) -> str:
+    """Stub: logs the page. Later this is the company's paging system or Teams."""
+    crew = get_crew(asset["default_crew_id"])
+    msg = (f"PAGE {crew['on_call_supervisor']}: {report.report_id} {asset['name']} "
+           f"({report.area}) - {triage.reason} [{why}]")
+    log.warning(msg)
+    return msg

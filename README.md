@@ -96,7 +96,8 @@ src/triage/  models.py (Pydantic), tools.py, rules.py (gates, routing),
              db.py (mill.sqlite schema + rebuild),
              memory.py (checkpointer, store, memory tools),
              mcp_config.py (MCP servers, all off by default)
-evals/       golden_set.csv, run_intake.py (step 2), run_evals.py
+evals/       golden_set.csv, run_intake.py (step 2), run_triage.py (step 3),
+             run_evals.py
 tests/
 ```
 
@@ -138,5 +139,6 @@ AGENT_MODEL=anthropic:claude-opus-5-5 uv run python tests/smoke_test.py
 AGENT_MODEL=openai:gpt-5.3-codex      uv run python tests/smoke_test.py
 uv run pytest                        # offline, no API calls
 uv run python evals/run_intake.py    # step 2 check on AGENT_MODEL
+uv run python evals/run_triage.py    # step 3 check on AGENT_MODEL
 uv run python evals/run_evals.py
 ```

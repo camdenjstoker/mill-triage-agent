@@ -9,8 +9,8 @@ from langchain.agents import create_agent
 from langchain.agents.middleware import ToolRetryMiddleware
 from langchain.chat_models import init_chat_model
 
-from triage.models import IntakeCheck, Report
-from triage.tools import INTAKE_TOOLS
+from triage.models import IntakeCheck, Report, Triage
+from triage.tools import INTAKE_TOOLS, load_skill, skills_prompt
 
 INTAKE_PROMPT = """\
 You check new equipment reports from a pulp and paper mill and a sawmill.
@@ -47,6 +47,37 @@ def build_intake_agent(model=None):
             ToolRetryMiddleware(max_retries=2, retry_on=(sqlite3.OperationalError,), initial_delay=0.5),
         ],
         name="intake",
+    )
+
+
+CLASSIFY_PROMPT = f"""\
+You rate equipment reports from a pulp and paper mill and a sawmill.
+
+Skills you can load with load_skill:
+{skills_prompt(["mill_severity"])}
+
+Always call load_skill("mill_severity") first, then rate the report by it.
+You are given the report and the asset record; nothing else is needed.
+"""
+
+
+def build_classify_agent(model=None):
+    """Agent that rates severity and safety, returning a Triage."""
+    return create_agent(
+        model or get_model(),
+        tools=[load_skill],
+        system_prompt=CLASSIFY_PROMPT,
+        response_format=Triage,
+        name="classify",
+    )
+
+
+def classify_message(report: Report, asset: dict) -> str:
+    """Classify sees only the report and the asset (practice 3.5: context per step)."""
+    return (
+        f"{report_message(report)}\n\n"
+        f"Asset: {asset['name']} ({asset['asset_id']}), {asset['area']}, "
+        f"criticality {asset['criticality']}"
     )
 
 
