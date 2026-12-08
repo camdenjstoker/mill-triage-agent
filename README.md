@@ -95,11 +95,13 @@ src/triage/  models.py (Pydantic), tools.py, rules.py (gates, routing),
              agent.py (create_agent), pipeline.py (runs the steps in order),
              db.py (mill.sqlite schema + rebuild),
              past_fixes.py (vector store of closed orders, asset history),
+             closeout.py (crew notes -> past fix, closes the order),
              memory.py (checkpointer, store, memory tools),
              mcp_config.py (MCP servers, all off by default)
 evals/       golden_set.csv, run_intake.py (step 2), run_triage.py (step 3),
              run_search.py (step 4),
-             run_draft.py (step 5), run_evals.py
+             run_draft.py (step 5),
+             run_closeout.py (step 6), run_evals.py
 tests/
 ```
 
@@ -144,5 +146,6 @@ uv run python evals/run_intake.py    # step 2 check on AGENT_MODEL
 uv run python evals/run_triage.py    # step 3 check on AGENT_MODEL
 uv run python evals/run_search.py    # step 4 check (runs the whole pipeline so far)
 uv run python evals/run_draft.py     # step 5 check, with a stand-in supervisor
+uv run python evals/run_closeout.py  # step 6 close-out check
 uv run python evals/run_evals.py
 ```

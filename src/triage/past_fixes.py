@@ -58,6 +58,14 @@ def build_store(embeddings=None) -> InMemoryVectorStore:
     return _store
 
 
+def add_fix(wo_id: str) -> None:
+    """Add one newly closed order to the store, so the next search can find it."""
+    if _store is None:
+        return  # the store is built from the database on first use, so it will be included
+    wo = next(w for w in closed_orders() if w["wo_id"] == wo_id)
+    _store.add_documents([fix_document(wo)])
+
+
 def get_store() -> InMemoryVectorStore:
     return _store or build_store()
 
