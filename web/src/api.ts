@@ -1,0 +1,180 @@
+// Types and calls for the FastAPI backend (src/triage/api.py).
+
+export type Mill = 'pulp_paper' | 'sawmill'
+export type Severity = 'P1' | 'P2' | 'P3' | 'P4'
+export type RunStatus = 'queued' | 'running' | 'waiting' | 'done' | 'error'
+export type Outcome =
+  | 'not_found' | 'duplicate' | 'paged' | 'engineer' | 'draft'
+  | 'approved' | 'rejected' | 'waiting_parts' | 'draft_failed'
+
+export interface RunRow {
+  thread_id: string
+  report_id: string
+  created_at: string
+  updated_at: string
+  status: RunStatus
+  waiting_for: 'engineer_pick' | 'supervisor_review' | null
+  error: string | null
+  reporter: string | null
+  mill: Mill | null
+  area: string | null
+  asset_id: string | null
+  asset_name: string | null
+  description: string | null
+  submitted_at: string | null
+  severity: Severity | null
+  safety: boolean
+  outcome: Outcome | null
+  why: string | null
+  match_wo_id: string | null
+  wo_id: string | null
+  crew_id: string | null
+  attempt: number
+}
+
+export interface PartLine { part_id: string; qty: number }
+
+export interface Draft {
+  title: string
+  problem: string
+  likely_cause: string
+  steps: string[]
+  parts: PartLine[]
+  loto_required: boolean
+  permits: string[]
+  crew_id: string
+  est_hours: number
+  source: string
+}
+
+export interface Option { title: string; steps: string[]; why: string }
+
+export type Waiting =
+  | { type: 'engineer_pick'; report_id: string; why: string; options: { options: Option[] } }
+  | { type: 'supervisor_review'; report_id: string; attempt: number; draft: Draft }
+
+export interface Step {
+  key: string
+  label: string
+  who: string
+  state: 'done' | 'waiting' | 'running' | 'pending'
+}
+
+export type TraceItem =
+  | { kind: 'tool_call'; name: string; args: Record<string, unknown>; tokens: number }
+  | { kind: 'tool_result'; name: string; text: string }
+  | { kind: 'answer'; text: string; tokens: number }
+
+export interface RunState {
+  report?: { report_id: string; reporter: string; mill: Mill; area: string; asset_id: string; description: string; submitted_at: string; reporter_says_urgent: boolean }
+  asset?: { asset_id: string; name: string; area: string; criticality: string; default_crew_id: string } | null
+  intake_status?: string
+  duplicate_of?: string | null
+  intake_reason?: string
+  triage?: { severity: Severity; safety_flag: boolean; category: string; reason: string; confidence: string } | null
+  gate?: { safety_risk: boolean; why: string; rules: { rule_id: string; hazard: string; required_controls: string }[] } | null
+  outcome?: Outcome
+  why?: string
+  page?: string | null
+  match_wo_id?: string | null
+  match_score?: number | null
+  search_hits?: string[]
+  safety_controls?: string[]
+  options?: { options: Option[] } | null
+  engineer_pick?: number | null
+  drafts?: Draft[]
+  decisions?: { type: 'approve' | 'reject'; message?: string }[]
+  wo_id?: string | null
+  route?: { wo_id: string; crew_id: string; cmms_queue: string; channel: string; message: string } | null
+}
+
+export interface RunView extends RunRow {
+  waiting: Waiting | null
+  state: RunState
+  steps: Step[]
+  trace: Record<string, TraceItem[]>
+  tokens: number
+}
+
+export interface Asset { asset_id: string; mill: Mill; area: string; name: string; criticality: string; crew_id: string }
+
+export interface WorkOrder {
+  wo_id: string; asset_id: string; asset_name: string; mill: Mill; status: string; priority: Severity
+  safety_flag: boolean; symptom: string; crew_id: string; reported_at: string; closed_at: string | null
+}
+
+export interface PastFix {
+  wo_id: string; asset_id: string; asset_name?: string; mill?: Mill; symptom: string
+  root_cause?: string; cause?: string; fix: string; parts: PartLine[]; hours?: number; crew_id?: string
+  closed_at?: string; score?: number
+}
+
+export interface ScoreCard {
+  model: string; file: string; runs: number; reports: number
+  checks: Record<string, { passed: number; total: number }>
+  false_pages: number; errors: number; input_tokens: number; output_tokens: number; seconds: number
+  misses: { report_id: string; check: string; count: number }[]
+}
+
+export interface ReportIn {
+  reporter: string; mill: Mill; asset_id: string; description: string; reporter_says_urgent: boolean
+}
+
+// --- Calls -------------------------------------------------------------------------
+
+const PASSCODE_KEY = 'mill-triage-passcode'
+export const getPasscode = () => localStorage.getItem(PASSCODE_KEY) ?? ''
+export const setPasscode = (v: string) => localStorage.setItem(PASSCODE_KEY, v)
+
+export class ApiError extends Error {
+  status: number
+  constructor(status: number, message: string) {
+    super(message)
+    this.status = status
+  }
+}
+
+async function call<T>(path: string, init: RequestInit = {}): Promise<T> {
+  const res = await fetch(`/api${path}`, {
+    ...init,
+    headers: { 'Content-Type': 'application/json', 'X-Demo-Passcode': getPasscode(), ...init.headers },
+  })
+  if (!res.ok) {
+    let detail = res.statusText
+    try {
+      const body = await res.json()
+      detail = typeof body.detail === 'string' ? body.detail
+        : Array.isArray(body.detail) ? body.detail.map((d: { msg: string }) => d.msg).join('; ') : detail
+    } catch { /* not JSON */ }
+    throw new ApiError(res.status, detail)
+  }
+  return res.json() as Promise<T>
+}
+
+const post = <T>(path: string, body?: unknown) =>
+  call<T>(path, { method: 'POST', body: body === undefined ? undefined : JSON.stringify(body) })
+
+export const api = {
+  health: () => call<{ ok: boolean; model: string | null }>('/health'),
+  runs: () => call<RunRow[]>('/runs'),
+  run: (id: string) => call<RunView>(`/runs/${encodeURIComponent(id)}`),
+  submit: (body: ReportIn) => post<RunRow>('/reports', body),
+  pick: (id: string, pick: number | null) => post<RunRow>(`/runs/${encodeURIComponent(id)}/engineer`, { pick }),
+  review: (id: string, type: 'approve' | 'reject', message?: string) =>
+    post<RunRow>(`/runs/${encodeURIComponent(id)}/review`, { type, message }),
+  assets: () => call<Asset[]>('/assets'),
+  workOrders: (status: 'open' | 'closed' | 'all' = 'open') => call<WorkOrder[]>(`/work-orders?status=${status}`),
+  closeOut: (wo_id: string, notes: string) => post<PastFix>(`/work-orders/${encodeURIComponent(wo_id)}/close`, { notes }),
+  pastFixes: (q: string, mill: Mill | '') => {
+    const p = new URLSearchParams()
+    if (q) p.set('q', q)
+    if (mill) p.set('mill', mill)
+    return call<PastFix[]>(`/past-fixes?${p}`)
+  },
+  scorecard: () => call<ScoreCard[]>('/scorecard'),
+  reset: () => post<{ ok: boolean }>('/demo/reset'),
+}
+
+export const MILLS: Record<Mill, string> = { pulp_paper: 'Pulp & paper', sawmill: 'Sawmill' }
+
+export const isBusy = (s: RunStatus) => s === 'queued' || s === 'running'

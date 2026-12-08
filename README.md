@@ -93,6 +93,24 @@ An agent run takes 10–30 s, so a POST queues the work and returns at once; the
 
 Demo settings in `.env`: `DEMO_PASSCODE` (sent as the `X-Demo-Passcode` header; unset means open), `DEMO_DAILY_RUNS` (new reports per day, default 50), `APP_DATA_DIR` (the app's `mill.sqlite` and `memory.sqlite`, default `data/app/`, kept apart from the eval database), `FRONTEND_ORIGINS` (CORS, default `http://localhost:5173`).
 
+## Web app
+
+`web/` is the React frontend (Vite, TypeScript, Tailwind, TanStack Query, React Router), in the light, GitHub-like look of mockup A. Run it next to the API:
+
+```bash
+uv run uvicorn triage.api:app --reload   # terminal 1: the API on :8000
+cd web && npm install && npm run dev     # terminal 2: http://localhost:5173 (/api goes to :8000)
+```
+
+| Page | What it shows |
+| --- | --- |
+| Work queue (`/`) | Every run; items that need a person on top; counts of paged, approvals, engineer reviews, routed |
+| New report (`/new`) | The operator's form, with 4 golden-set examples to try in one click |
+| Run (`/runs/:id`) | Each step as it runs (code / AI / you), the past fix it follows, each agent's tool calls, and the action: pick an option (engineer) or approve / reject with a note (supervisor) |
+| Open work orders (`/work-orders`) | Open orders; close one out with the crew's notes to make a new past fix |
+| Past fixes (`/past-fixes`) | Closed orders, searchable the way a reporter would say it |
+| Scorecard (`/scorecard`) | The newest eval results per model, with misses ranked by how often they happen |
+
 ## Build plan
 
 Each step ends with a test, so the agent works end to end before the next piece is added. Full instructions are in the [build plan](https://claude.ai/artifact/SgehR5gAZAKEv2aM4LYQsH).
@@ -140,6 +158,7 @@ src/triage/  models.py (Pydantic), tools.py, rules.py (gates, routing),
              memory.py (checkpointer, store, memory tools),
              api.py (FastAPI backend), runs.py (the app's run index and JSON views),
              mcp_config.py (MCP servers, all off by default)
+web/         React frontend (Vite)
 evals/       golden_set.csv, run_intake.py (step 2), run_triage.py (step 3),
              run_search.py (step 4),
              run_draft.py (step 5),

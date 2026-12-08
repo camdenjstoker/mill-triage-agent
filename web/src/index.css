@@ -1,0 +1,101 @@
+@import "tailwindcss";
+
+/* Palette 12, "Timber + steel cyan": warm neutrals, one steel-cyan accent for
+   actions, red/orange/yellow only for severity and safety, violet for AI steps.
+   Light values live in @theme; .dark on <html> swaps the same variables. */
+@theme {
+  --font-sans: "Inter", ui-sans-serif, system-ui, sans-serif;
+  --font-mono: "JetBrains Mono", ui-monospace, monospace;
+
+  --color-canvas: #F7F5F1;
+  --color-surface: #FFFFFF;
+  --color-line: #DAD3C8;
+  --color-line-muted: #E6E0D6;
+  --color-subtle: #EFEBE4;
+  --color-fg: #22201C;
+  --color-muted: #625B51;
+
+  --color-accent: #0E7490;
+  --color-accent-strong: #155E75;
+  --color-accent-bg: #DDF1F5;
+  --color-on-accent: #FFFFFF;
+  --color-go: #0E7490;
+  --color-on-go: #FFFFFF;
+
+  --color-success: #29702D;
+  --color-success-bg: #E3F1DF;
+  --color-on-success: #FFFFFF;
+  --color-danger: #B42318;
+  --color-danger-bg: #FBE4E0;
+  --color-danger-solid: #B42318;
+  --color-on-danger: #FFFFFF;
+  --color-paged-bg: #FDF3F1;
+
+  --color-warn: #8F3A0A;
+  --color-warn-line: #B9531B;
+  --color-warn-bg: #FBE9DC;
+  --color-safety-line: #EDB48D;
+  --color-safety-text: #5F2507;
+  --color-attention: #6B5000;
+  --color-attention-line: #C9A227;
+  --color-attention-bg: #FAF1CF;
+
+  --color-ai: #6B46C1;
+  --color-ai-line: #C9B8F0;
+
+  --color-chart-1: #0E7490;
+  --color-chart-2: #B9531B;
+  --color-chart-3: #6B46C1;
+}
+
+:root { color-scheme: light; }
+
+:root.dark {
+  color-scheme: dark;
+
+  --color-canvas: #151311;
+  --color-surface: #1E1B18;
+  --color-line: #38332C;
+  --color-line-muted: #2E2A25;
+  --color-subtle: #28241F;
+  --color-fg: #EEE8DF;
+  --color-muted: #A89F93;
+
+  --color-accent: #22D3EE;
+  --color-accent-strong: #67E8F9;
+  --color-accent-bg: #0E2A30;
+  --color-on-accent: #05232B;
+  --color-go: #22D3EE;
+  --color-on-go: #05232B;
+
+  --color-success: #86D993;
+  --color-success-bg: #1A2A1C;
+  --color-on-success: #0F2219;
+  --color-danger: #F2877A;
+  --color-danger-bg: #3A1A16;
+  --color-danger-solid: #B42318;
+  --color-on-danger: #FFFFFF;
+  --color-paged-bg: #241614;
+
+  --color-warn: #F5B48A;
+  --color-warn-line: #B9531B;
+  --color-warn-bg: #3B2112;
+  --color-safety-line: #6B3A1C;
+  --color-safety-text: #F8D5BC;
+  --color-attention: #E9CB6A;
+  --color-attention-line: #8A6D1A;
+  --color-attention-bg: #352C10;
+
+  --color-ai: #C3B1F2;
+  --color-ai-line: #5B3FA8;
+
+  --color-chart-1: #22D3EE;
+  --color-chart-2: #F5B48A;
+  --color-chart-3: #C3B1F2;
+}
+
+body {
+  background: var(--color-canvas);
+  color: var(--color-fg);
+  font-family: var(--font-sans);
+}
