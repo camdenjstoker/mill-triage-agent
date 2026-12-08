@@ -8,7 +8,28 @@ Design whiteboard (diagram, tools and skills guide, data shapes, build map): htt
 
 LangChain build plan (step-by-step instructions, docs links, done-when tests): https://claude.ai/artifact/SgehR5gAZAKEv2aM4LYQsH
 
-Built with LangChain v1 `create_agent` (tools, middleware, structured output). There are no custom LangGraph graphs; LangGraph appears only as the checkpointer that human approval needs. Control flow (gates, checks, routing) is plain Python. The LLM only does what needs judgment: classify, search, draft, propose.
+Built with LangChain v1 `create_agent` (tools, middleware, structured output), joined by a LangGraph `StateGraph` in LangChain's [custom workflow](https://docs.langchain.com/oss/python/langchain/multi-agent/custom-workflow) pattern ([pipeline.py](src/triage/pipeline.py)). Code steps (gates, checks, routing) and agents are nodes; the LLM only does what needs judgment: classify, search, draft, propose. The two waits for a person, the engineer's pick and the supervisor's approval, are graph interrupts, so a run pauses, is saved by the checkpointer, and resumes later from a web request or after a restart.
+
+```mermaid
+graph TD;
+	start([start]) --> intake;
+	intake -.->|unknown asset| done([end]);
+	intake -.-> classify;
+	classify --> gate;
+	gate -.->|emergency: page / duplicate| done;
+	gate -.-> search;
+	search -.->|good match| draft;
+	search -.->|no match| options;
+	options --> engineer;
+	engineer -.->|picks an option| draft;
+	engineer -.->|writes own plan| done;
+	draft -.-> review;
+	draft -.->|no valid draft / no parts| done;
+	review -.->|reject once: redraft| review;
+	review -.->|approve / 2nd reject| done;
+```
+
+`engineer` and `review` are the interrupts. The draft agent keeps its own thread with `HumanInTheLoopMiddleware`; the review node turns that pause into the graph's interrupt, so code, not the agent, counts rejections.
 
 ## How it works
 
@@ -43,10 +64,10 @@ Both kinds of memory live in one SQLite file, `data/memory.sqlite` (gitignored),
 
 | Kind | LangChain piece | Scope | What it holds |
 | --- | --- | --- | --- |
-| Short-term | `SqliteSaver` checkpointer | One report (`thread_id` = report ID) | Every message and tool call in that report's conversation. This is the chat record, and human approval needs it to pause and resume. |
+| Short-term | `SqliteSaver` checkpointer | One run of a report (`thread_id` = `<report ID>:<run>`; the draft agent uses `<thread>:draft`) | The graph's state after every step, plus every message and tool call of the draft conversation. A paused run resumes from it, even after a restart. |
 | Long-term | `SqliteStore` | All reports | Short notes per machine, namespace `("assets", <asset_id>)`, read and written by the agent's memory tools |
 
-Read a report's history with `get_history(agent, report_id)`. Docs: [Short-term memory](https://docs.langchain.com/oss/python/langchain/short-term-memory), [Long-term memory](https://docs.langchain.com/oss/python/langchain/long-term-memory).
+Read a run with `get_run(thread_id, agents)`: its state and what it is waiting for, if anything. Docs: [Short-term memory](https://docs.langchain.com/oss/python/langchain/short-term-memory), [Long-term memory](https://docs.langchain.com/oss/python/langchain/long-term-memory).
 
 ## Skills
 
@@ -92,7 +113,7 @@ data/        seed CSVs (above), safety_rules.csv
 skills/      mill_severity.md, work_order_writer.md, safety_hazards.md,
              troubleshoot_3_options.md, closeout_summary.md
 src/triage/  models.py (Pydantic), tools.py, rules.py (gates, routing),
-             agent.py (create_agent), pipeline.py (runs the steps in order),
+             agent.py (create_agent), pipeline.py (the StateGraph: nodes, interrupts, start/resume),
              db.py (mill.sqlite schema + rebuild),
              past_fixes.py (vector store of closed orders, asset history),
              closeout.py (crew notes -> past fix, closes the order),

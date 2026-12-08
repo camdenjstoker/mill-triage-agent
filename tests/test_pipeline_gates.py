@@ -48,7 +48,7 @@ def test_safety_risk_carries_controls(monkeypatch):
     import triage.pipeline as pipeline
     from triage.models import MatchPick
 
-    monkeypatch.setattr(pipeline, "propose_options", lambda run, *a, **k: run)
+    monkeypatch.setattr(pipeline, "propose_options", lambda s, agents: {"outcome": "engineer"})
     triage = Triage(severity="P2", safety_flag=True, category="hydraulic", reason="r", confidence="high")
     a = SimpleNamespace(intake=Stub(IntakeCheck(duplicate_of=None, reason="no open order")),
                         classify=Stub(triage), search=Stub(MatchPick(wo_id=None, reason="none")),
