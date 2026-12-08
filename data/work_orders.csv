@@ -1,1 +1,46 @@
-wo_id,asset_id,status,priority,safety_flag,symptom,cause,fix,crew_id,reported_at,closed_at
+wo_id,asset_id,status,priority,safety_flag,symptom,root_cause,fix,hours,crew_id,reported_at,closed_at
+WO-1001,PM3-PRESS-01,closed,P2,0,High vibration and growl from 2nd press suction roll tending side bearing,Bearing outer race spalled from oil starvation; oil line plugged,"Replaced 22328 bearing, flushed oil line, verified 0.5 L/min flow",6,PP-MW,2025-03-04 02:10,2025-03-04 14:30
+WO-1002,PM3-PRESS-01,closed,P3,0,"Suction roll vacuum dropping, sheet picking at 2nd press",Suction box seal strips worn,"Replaced seal strips at scheduled shut, reset loading pressure",24,PP-MW,2025-06-11 09:00,2025-06-18 16:00
+WO-1003,PM3-PRESS-01,closed,P2,0,Press roll drive side bearing temperature alarm at 85 C,Oil supply orifice plugged,"Cleaned orifice, added inline strainer, temperature back to 55 C",3,PP-MW,2026-01-20 22:40,2026-01-21 06:15
+WO-1004,PM3-DRY-04,closed,P2,1,Steam blowing from dryer 4 rotary joint,Carbon seal ring worn through,"Isolated steam under LOTO, replaced rotary joint seal ring kit",5,PP-MW,2025-04-02 13:20,2025-04-02 19:45
+WO-1005,PM3-DRY-04,closed,P3,0,"Dryer can flooding, cold streak in sheet moisture profile",Stationary siphon broken inside dryer can,Replaced siphon at shut,10,PP-MW,2025-09-15 08:30,2025-09-24 17:00
+WO-1006,PM3-HB-01,closed,P2,0,"Headbox fan pump tripped, PM3 down",Mechanical seal failed and motor tripped on overload,"Replaced seal kit and coupling element, realigned pump to motor",6,PP-MW,2025-05-19 03:05,2025-05-19 09:40
+WO-1007,PM3-HB-01,closed,P3,0,Knocking noise from fan pump coupling,Grid coupling dry of grease,"Greased coupling, checked alignment within 0.05 mm",1.5,PP-MW,2025-11-03 10:15,2025-11-03 12:00
+WO-1008,PM3-QCS-01,closed,P3,0,"QCS scanner stops mid-traverse, moisture readings frozen",Traverse drive belt stretched and slipping,"Replaced drive belt, recalibrated scanner head",3,PP-IN,2025-07-08 14:00,2025-07-08 18:30
+WO-1009,PM3-QCS-01,closed,P4,0,Basis weight reading drifts high after grade change,Scanner standardization overdue,Ran standardize and sample calibration,1,PP-IN,2026-02-12 07:45,2026-02-12 09:00
+WO-1010,PULP-REF-02,closed,P2,0,"Refiner motor load swinging, plates clashing",Plates worn below 3 mm bar height,"Changed refiner plate set, reset gap zero",10,PP-MW,2025-08-21 16:30,2025-08-22 04:00
+WO-1011,PULP-REF-02,closed,P3,0,Refiner gap position not reading in DCS,Loose LVDT connector,Reseated and secured connector,1,PP-IN,2026-03-02 11:10,2026-03-02 12:30
+WO-1012,PULP-BW-01,closed,P3,0,Washer drum vat leaking at end seal,End seal worn,Replaced drum end seal,4,PP-MW,2025-10-06 09:00,2025-10-09 15:00
+WO-1013,PULP-BW-01,closed,P2,0,"Washer drum stopped, drive faulted",Shear pin broken by debris in vat,"Removed debris, replaced shear pin",3,PP-MW,2026-04-14 01:30,2026-04-14 05:00
+WO-1014,BLEACH-CLO2-01,closed,P1,1,"ClO2 smell near D1 mixer, gas alarm at 0.1 ppm",Mixer shaft seal leaking,"Area cleared per procedure, mixer isolated and flushed, titanium seal replaced, gas test clear",8,PP-MW,2025-02-27 19:50,2025-02-28 03:30
+WO-1015,BLEACH-CLO2-01,closed,P3,0,D1 mixer motor running hot,Motor fan cover plugged with pulp,"Cleaned fan cover, added to weekly rounds",0.5,PP-EL,2025-12-01 13:00,2025-12-01 14:00
+WO-1016,RB-01-SMELT,closed,P1,1,Smelt spout cooling water low flow alarm,Cooling water hose kinked and partly collapsed,"Spout taken off line per ESP procedure, hose replaced, flow verified",3,PP-MW,2025-09-02 04:20,2025-09-02 07:10
+WO-1017,PM3-DRV-01,closed,P2,0,"PM3 sectional drive fault after sheet break, press section will not restart","Drive cabinet cooling fan failed, VFD over temperature","Replaced cabinet fan, cleaned filters, reset drive",2.5,PP-EL,2025-07-30 15:15,2025-07-30 17:50
+WO-1018,PM3-DRV-01,closed,P3,0,Drive cabinet over temperature warning,Cabinet air filters plugged,"Replaced filters, added filter change to monthly PM",1.5,PP-EL,2026-05-06 10:00,2026-05-06 11:30
+WO-1019,WWT-AER-02,closed,P4,0,Aeration blower 2 belt squeal at startup,Belts glazed and loose,Replaced belt set and tensioned,1.5,PP-MW,2025-11-18 08:00,2025-11-20 10:00
+WO-1020,LIME-KILN-01,closed,P2,1,"Kiln burner flame-out trips, kiln cooling","UV flame scanner lens dirty, signal intermittent","Cleaned lens, replaced UV flame scanner",3,PP-IN,2026-01-08 06:40,2026-01-08 10:20
+WO-1021,LIME-KILN-01,closed,P3,0,Kiln hood temperature reading erratic,PT100 RTD failed,Replaced RTD,1.5,PP-IN,2026-06-23 13:30,2026-06-23 15:00
+WO-1022,SM-HR-01,closed,P2,1,"Headrig blades cracking in the gullets, two changes in one shift","Guide pads worn, blade running hot and wandering","Replaced guide pads, set guide pressure, fitted new blades from filing room",4,SM-SF,2025-03-17 10:30,2025-03-17 15:00
+WO-1023,SM-HR-01,closed,P3,0,Headrig making washboard cut,Low blade tension from air leak on strain cylinder,"Fixed air leak, retensioned blade",1.5,SM-SF,2025-08-05 07:20,2025-08-05 09:00
+WO-1024,SM-HR-01,closed,P2,1,Band saw blade broke and came off the wheels,Gullet crack grew; guide clearance too wide,"Saw locked out, debris cleared, wheels inspected, new blade and guide set fitted",6,SM-SF,2026-02-03 13:45,2026-02-03 17:30
+WO-1025,SM-DEB-01,closed,P3,0,Debarker leaving bark on logs,Tips worn,Replaced 6 tips,1.5,SM-MW,2025-06-02 06:30,2025-06-02 08:00
+WO-1026,SM-DEB-01,closed,P2,0,Debarker arm sticking open,Arm bushing seized,Replaced arm bushings,4,SM-MW,2025-10-21 11:00,2025-10-21 15:30
+WO-1027,SM-DEB-01,closed,P3,0,"Debarker tips wearing fast, bark left on frozen logs",Frozen logs with arm pressure set too high for winter,"Replaced 6 tips, lowered arm pressure for winter setting",2,SM-MW,2026-01-12 07:00,2026-01-12 09:30
+WO-1028,SM-CANT-01,closed,P2,0,"Oversized chips, canter knives burning",Dull knives,Changed canter knife set,1.5,SM-SF,2025-05-07 12:00,2025-05-07 13:30
+WO-1029,SM-CANT-01,closed,P2,0,Canter vibrating with loud knocking,Loose knife clamp bolt,"Torqued clamps, replaced damaged knife set",2,SM-MW,2025-12-09 09:15,2025-12-09 11:00
+WO-1030,SM-EDG-01,closed,P2,0,"Edger optimizer giving bad solutions, boards edged wrong",Scanner windows dirty and calibration drifted,"Cleaned scanner windows, ran calibration bar",2,SM-IN,2025-04-23 08:40,2025-04-23 10:00
+WO-1031,SM-EDG-01,closed,P2,0,Edger scanner head 3 offline,Laser head failed,"Replaced laser head, calibrated",3,SM-IN,2026-03-18 14:20,2026-03-18 17:00
+WO-1032,SM-TRIM-01,closed,P3,0,"Trimmer saw 7 has chipped teeth, rough board ends",Tramp metal in log,Replaced trimmer saw 7,1,SM-SF,2025-07-14 10:00,2025-07-14 11:00
+WO-1033,SM-GRN-CHN-01,closed,P3,0,Green chain jumping the drive sprocket,"Chain stretched, sprocket teeth hooked",Replaced 10 ft of chain and the drive sprocket,5,SM-MW,2025-09-29 13:00,2025-09-30 08:00
+WO-1034,SM-GRN-CHN-01,closed,P2,1,"Green chain stops at random, pull cord shows tripped",Pull cord switch out of adjustment,Adjusted and function-tested pull cord,1,SM-EL,2026-04-02 15:30,2026-04-02 16:30
+WO-1035,SM-KILN-02,closed,P2,0,Kiln 2 fan 3 tripping on overload,Motor bearing failing,Replaced motor bearings,6,SM-EL,2025-11-11 05:00,2025-11-11 12:00
+WO-1036,SM-KILN-02,closed,P2,0,Kiln 2 fan 5 motor will not start,Winding burned out from moisture,Replaced fan motor,6,SM-EL,2026-06-09 09:00,2026-06-09 16:00
+WO-1037,SM-PLN-01,closed,P3,0,Planer leaving chip marks on boards,Top head knives dull,Changed top head knife set,1.5,SM-MW,2025-08-19 07:30,2025-08-19 09:00
+WO-1038,SM-HYD-01,closed,P2,1,Hydraulic oil spraying from a hose near the carriage,Hose chafed through against the frame,"Locked out, replaced hose, added chafe guard, cleaned spill",2.5,SM-MW,2025-10-14 11:45,2025-10-14 14:00
+WO-1039,SM-HYD-01,closed,P3,0,Hydraulic oil temperature running high,"Return filter clogged, bypass open","Changed return filter, took oil sample",1.5,SM-MW,2026-05-20 13:00,2026-05-20 14:30
+WO-1040,SM-PLN-01,closed,P2,0,"Planer infeed rolls slipping, boards stalling",Infeed roll air pressure low from failed regulator,"Replaced air regulator, set pressure",2,SM-MW,2026-07-07 06:50,2026-07-07 08:30
+WO-1041,SM-HYD-01,approved,P2,0,Hydraulic pump whining under load,,,,SM-MW,2026-12-03 10:00,
+WO-1042,PULP-BW-01,in_progress,P3,0,Washer drum end seal weeping again,,,,PP-MW,2026-12-04 08:15,
+WO-1043,SM-KILN-02,approved,P3,0,Kiln 2 fan 2 vibration trending up,,,,SM-EL,2026-12-04 14:00,
+WO-1044,PM3-QCS-01,approved,P4,0,Scanner frame cover rattling,,,,PP-IN,2026-12-05 09:30,
+WO-1045,WWT-AER-02,in_progress,P3,0,Aeration blower 2 high discharge temperature,,,,PP-EL,2026-12-06 11:20,

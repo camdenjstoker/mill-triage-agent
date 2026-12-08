@@ -1,1 +1,21 @@
 asset_id,mill,area,name,asset_type,criticality,crew_id
+PM3-PRESS-01,pulp_paper,Paper Machine 3,PM3 2nd press suction roll,roll,A,PP-MW
+PM3-DRY-04,pulp_paper,Paper Machine 3,PM3 dryer section 4,dryer,A,PP-MW
+PM3-HB-01,pulp_paper,Paper Machine 3,PM3 headbox fan pump,pump,A,PP-MW
+PM3-QCS-01,pulp_paper,Paper Machine 3,PM3 quality control scanner,scanner,B,PP-IN
+PM3-DRV-01,pulp_paper,Paper Machine 3,PM3 sectional drive lineup,drive,A,PP-EL
+PULP-REF-02,pulp_paper,Stock Prep,No. 2 double disc refiner,refiner,A,PP-MW
+PULP-BW-01,pulp_paper,Fiberline,Brownstock washer drum,washer,A,PP-MW
+BLEACH-CLO2-01,pulp_paper,Bleach Plant,D1 stage ClO2 mixer,mixer,A,PP-MW
+RB-01-SMELT,pulp_paper,Recovery,Recovery boiler smelt spouts,boiler,A,PP-MW
+LIME-KILN-01,pulp_paper,Causticizing,Lime kiln burner,kiln,A,PP-IN
+WWT-AER-02,pulp_paper,Wastewater,Aeration blower 2,blower,C,PP-EL
+SM-HR-01,sawmill,Sawmill,Headrig band saw,saw,A,SM-SF
+SM-DEB-01,sawmill,Log Yard,Ring debarker,debarker,A,SM-MW
+SM-CANT-01,sawmill,Sawmill,Twin chipping canter,canter,A,SM-MW
+SM-EDG-01,sawmill,Sawmill,Edger optimizer scanner,scanner,B,SM-IN
+SM-TRIM-01,sawmill,Sawmill,Trimmer saws,saw,B,SM-SF
+SM-GRN-CHN-01,sawmill,Sawmill,Green chain conveyor,conveyor,B,SM-MW
+SM-KILN-02,sawmill,Dry Kilns,Dry kiln 2 circulation fans,kiln,B,SM-EL
+SM-PLN-01,sawmill,Planer Mill,Planer,planer,A,SM-MW
+SM-HYD-01,sawmill,Sawmill,Central hydraulic unit,hydraulic_unit,A,SM-MW

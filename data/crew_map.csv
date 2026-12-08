@@ -1,1 +1,8 @@
 crew_id,mill,trade,cmms_queue,channel,on_call_supervisor
+PP-MW,pulp_paper,millwright,PP-MECH,#pp-millwrights,R. Alvarez
+PP-EL,pulp_paper,electrical,PP-ELEC,#pp-electrical,K. Nguyen
+PP-IN,pulp_paper,instrumentation,PP-INST,#pp-instrumentation,D. Okafor
+SM-MW,sawmill,millwright,SM-MECH,#sm-millwrights,J. Petersen
+SM-EL,sawmill,electrical,SM-ELEC,#sm-electrical,L. Haddad
+SM-IN,sawmill,instrumentation,SM-INST,#sm-instrumentation,T. Brooks
+SM-SF,sawmill,saw_filer,SM-FILE,#sm-filing-room,M. Kowalski

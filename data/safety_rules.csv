@@ -1,0 +1,14 @@
+rule_id,mill,hazard,trigger_words,required_controls,emergency_if
+SR-01,pulp_paper,Chlorine dioxide release,ClO2; bleach smell; chlorine; gas alarm,Clear the area upwind; entry only with SCBA; isolate and flush,Gas alarm active or anyone has symptoms
+SR-02,pulp_paper,Recovery boiler smelt-water explosion,smelt spout; spout cooling water; smelt,Follow the ESP procedure; keep clear of the spout deck,Loss of spout cooling water or water entering the furnace
+SR-03,pulp_paper,High-pressure steam,steam leak; steam blowing; rotary joint,Isolate steam; LOTO; verify zero pressure; hearing and burn protection,Anyone burned or in the steam path
+SR-04,pulp_paper,H2S / TRS gas,rotten egg smell; H2S; TRS,Gas test; respirator; leave if alarm sounds,H2S alarm active
+SR-05,pulp_paper,In-running nip points,nip; felt; press roll; reaching in,LOTO; never reach into running nips,Anyone caught in a nip
+SR-06,both,Rotating equipment,coupling; shaft; guard off,LOTO; guards back on before restart,"Anyone caught, or running equipment with a guard missing"
+SR-07,both,Electrical arc flash,arc; sparks; burning smell from cabinet; MCC,Arc flash PPE per label; qualified electricians only,Fire or arc flash event
+SR-08,sawmill,Band saw blade failure,blade broke; blade off wheels; cracked blade,LOTO; wait for wheels to stop fully; cut-resistant gloves,Anyone struck by blade pieces
+SR-09,sawmill,Hydraulic injection injury,hydraulic leak; oil spraying; pinhole leak,Never find a leak by hand; depressurize; LOTO,Oil spraying with a person exposed or oil injected into skin
+SR-10,sawmill,Wood dust fire or explosion,smoke; fire; dust buildup; hot bearing,Stop equipment; clean dust; hot work permit,Smoke or fire visible
+SR-11,both,Slips on spills,oil on floor; spill on walkway,Barricade; absorb the spill,
+SR-12,sawmill,Kiln entry heat,kiln entry; inside kiln,Kiln below 40 C; confined space permit,Anyone down inside a kiln
+SR-13,both,Fall from height,ladder; catwalk; working above,Fall protection above 6 ft,Anyone fallen

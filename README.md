@@ -20,7 +20,7 @@ Built with LangChain v1 `create_agent` (tools, middleware, structured output). T
 6. **Draft work order** (LLM + `work_order_writer`, `safety_hazards`, `check_parts_inventory`).
 7. **Validate draft** (code): Pydantic schema + parts in stock; retry on invalid.
 8. **Supervisor approves** (human in the loop). A rejection sends the reason back to Draft; a 2nd rejection goes to an engineer.
-9. **Route to crew** (code, crew map) → CMMS queue + company channel.
+9. **Route to crew** (code, crew map) → CMMS queue + company channel. The crew follows the kind of work, not the asset's default crew (a hot motor on a millwright asset goes to electrical), so the LLM picks `crew_id` in the draft and code checks that the crew is in the asset's mill.
 10. **Close-out**: the crew logs what worked, an LLM summarizes it, and it becomes a new past fix.
 
 ## Agent tools
@@ -59,11 +59,11 @@ Each step ends with a test, so the agent works end to end before the next piece 
 | Step | What gets built | Done when |
 | --- | --- | --- |
 | 0. Setup and model swap | uv project, `.env`, `init_chat_model(AGENT_MODEL)`, `smoke_test.py` | Smoke test passes on both models by changing only `AGENT_MODEL` |
-| 1. Fake the mill + golden set | Seed CSVs in `data/` → `mill.sqlite`, Pydantic models (`Report`, `Triage`, `WorkOrder`, `PastFix`), 30 labeled reports (5 no-match, 3 emergencies) | A mill tech would believe the data; every golden row has an expected answer |
+| 1. Fake the mill + golden set | Seed CSVs in `data/` → `mill.sqlite`, Pydantic models (`Report`, `Triage`, `WorkOrderDraft`→`WorkOrder`, `CloseoutSummary`→`PastFix`), 30 labeled reports (5 no-match, 3 emergencies) | A mill tech would believe the data; every golden row has an expected answer |
 | 2. First agent, first tools | `lookup_asset`, `find_open_work_orders`, `create_agent`, `intake()`, `ToolRetryMiddleware` | Right asset on both models; unknown asset ID returns "not found", not an error |
-| 3. Classify + safety | `mill_severity` skill, `load_skill`, `response_format=Triage`, `safety_gate()`, `emergency_check()` | Every golden emergency is paged; severity matches on 25 of 30 |
+| 3. Classify + safety | `mill_severity` skill, `load_skill`, `response_format=Triage`, `safety_gate()`, `emergency_check()` | Every golden P1 (emergency) is paged; severity matches on 25 of 30 |
 | 4. Past fixes + match check | `InMemoryVectorStore` of past fixes, `search_past_fixes` (k=3), `get_asset_history`, `match_check()`, 3-options agent | Right fix in top 3 for 8 of 10; all 5 no-match cases go to an engineer |
-| 5. Draft, approve, route | `response_format=WorkOrder`, `validate_draft()`, `HumanInTheLoopMiddleware` on `save_work_order`, `route_and_notify()` | Nothing saves without approval; a rejected draft comes back changed; every report reaches the right crew |
+| 5. Draft, approve, route | `response_format=WorkOrderDraft`, `validate_draft()`, `HumanInTheLoopMiddleware` on `save_work_order`, `route_and_notify()` | Nothing saves without approval; a rejected draft comes back changed; every report reaches the right crew |
 | 6. Close-out + evals | `closeout_summary` agent, optional LangSmith tracing, `evals/run_evals.py` on both models, scorecard | You can say which model wins and why, with numbers |
 
 ## Mill data
@@ -75,8 +75,12 @@ The CSVs in `data/` are the seed data you edit. `uv run python -m triage.db` reb
 | `crew_map` | Crew | `mill`: `pulp_paper`, `sawmill`; `trade`: `millwright`, `electrical`, `instrumentation`, `saw_filer` |
 | `assets` | Machine, with its default crew | `criticality`: `A`, `B`, `C` |
 | `parts_inventory` | Storeroom part | `qty_on_hand` ≥ 0 |
-| `work_orders` | Work order, open or closed (closed ones are the past fixes) | `status`: `open`, `closed`; `priority`: `P1`–`P4`; `safety_flag`: `0`, `1` |
+| `work_orders` | Saved work order (closed ones are the past fixes) | `status`: `approved`, `in_progress`, `closed`; `priority`: `P1`–`P4`; `safety_flag`: `0`, `1`; `hours` > 0 |
 | `work_order_parts` | Part on a work order | `qty` > 0 |
+
+Drafts and rejected drafts never reach the database; they live in the agent's thread until a supervisor approves. Any status other than `closed` counts as open for the duplicate check.
+
+The Pydantic models in [src/triage/models.py](src/triage/models.py) follow the whiteboard's data shapes. The LLM fills only the judgment fields (`Triage`, `TroubleshootOptions`, `WorkOrderDraft`, `CloseoutSummary`); code adds IDs, status and timestamps to make a `WorkOrder` or `PastFix`.
 
 Foreign keys are enforced, so a row that names an unknown asset, crew or part fails the rebuild. `safety_rules.csv` stays a plain CSV because it is fixed reference text, not data the agent changes.
 

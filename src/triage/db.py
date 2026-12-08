@@ -43,17 +43,19 @@ CREATE TABLE parts_inventory (
     storeroom_location TEXT NOT NULL
 );
 
--- Open and past work orders in one table: status tells them apart.
--- Past fixes = status 'closed'; duplicates check = status 'open'.
+-- Every saved work order, in its lifecycle: approved -> in_progress -> closed.
+-- Drafts and rejections live in the agent's thread until a supervisor approves.
+-- Past fixes = status 'closed'; duplicates check = any other status.
 CREATE TABLE work_orders (
     wo_id        TEXT PRIMARY KEY,
     asset_id     TEXT NOT NULL REFERENCES assets (asset_id),
-    status       TEXT NOT NULL CHECK (status IN ('open', 'closed')),
+    status       TEXT NOT NULL CHECK (status IN ('approved', 'in_progress', 'closed')),
     priority     TEXT NOT NULL CHECK (priority IN ('P1', 'P2', 'P3', 'P4')),
     safety_flag  INTEGER NOT NULL DEFAULT 0 CHECK (safety_flag IN (0, 1)),
     symptom      TEXT NOT NULL,
-    cause        TEXT,
+    root_cause   TEXT,
     fix          TEXT,
+    hours        REAL CHECK (hours > 0),
     crew_id      TEXT NOT NULL REFERENCES crew_map (crew_id),
     reported_at  TEXT NOT NULL,
     closed_at    TEXT
