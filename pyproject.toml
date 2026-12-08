@@ -10,10 +10,13 @@ dependencies = [
     "pydantic>=2.14.4",
     "python-dotenv>=1.2.4",
     "numpy>=2.5.5",
+    "fastapi>=0.165.2",
+    "uvicorn[standard]>=0.56.0",
 ]
 
 [dependency-groups]
 dev = [
+    "httpx>=0.29.0",
     "pytest>=9.2.0",
 ]
 

@@ -73,6 +73,26 @@ Read a run with `get_run(thread_id, agents)`: its state and what it is waiting f
 
 `mill_severity`, `work_order_writer`, `safety_hazards`, `troubleshoot_3_options`, `closeout_summary`
 
+## Web API
+
+[src/triage/api.py](src/triage/api.py) is a FastAPI backend for the web app. Start it with `uv run uvicorn triage.api:app --reload` and open http://localhost:8000/docs.
+
+An agent run takes 10–30 s, so a POST queues the work and returns at once; the frontend polls the run. One worker thread runs jobs in order, because the agents share one SQLite database and one vector store, and it keeps API spend to one report at a time.
+
+| Endpoint | What it does |
+| --- | --- |
+| `POST /api/reports` | Submit a report (reporter, mill, asset_id, description, urgent). Code sets the report ID and time. |
+| `GET /api/runs` | The work queue: every run, with status and what it waits for |
+| `GET /api/runs/{thread_id}` | One run: state, steps (done / waiting), each agent's tool calls, tokens |
+| `POST /api/runs/{thread_id}/engineer` | `{"pick": 0-2}` or `{"pick": null}` (the engineer writes their own plan) |
+| `POST /api/runs/{thread_id}/review` | `{"type": "approve"}` or `{"type": "reject", "message": "..."}` |
+| `GET /api/assets`, `GET /api/work-orders`, `GET /api/past-fixes?q=` | Mill data for the forms and lists |
+| `POST /api/work-orders/{wo_id}/close` | Crew notes → close-out agent → a new past fix |
+| `GET /api/scorecard` | The newest eval results per model, from `evals/results/` |
+| `POST /api/demo/reset` | Back to the seed data: rebuild the database and store, delete every run's threads |
+
+Demo settings in `.env`: `DEMO_PASSCODE` (sent as the `X-Demo-Passcode` header; unset means open), `DEMO_DAILY_RUNS` (new reports per day, default 50), `APP_DATA_DIR` (the app's `mill.sqlite` and `memory.sqlite`, default `data/app/`, kept apart from the eval database), `FRONTEND_ORIGINS` (CORS, default `http://localhost:5173`).
+
 ## Build plan
 
 Each step ends with a test, so the agent works end to end before the next piece is added. Full instructions are in the [build plan](https://claude.ai/artifact/SgehR5gAZAKEv2aM4LYQsH).
@@ -118,6 +138,7 @@ src/triage/  models.py (Pydantic), tools.py, rules.py (gates, routing),
              past_fixes.py (vector store of closed orders, asset history),
              closeout.py (crew notes -> past fix, closes the order),
              memory.py (checkpointer, store, memory tools),
+             api.py (FastAPI backend), runs.py (the app's run index and JSON views),
              mcp_config.py (MCP servers, all off by default)
 evals/       golden_set.csv, run_intake.py (step 2), run_triage.py (step 3),
              run_search.py (step 4),

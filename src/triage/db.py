@@ -68,6 +68,20 @@ CREATE TABLE work_order_parts (
     qty      INTEGER NOT NULL CHECK (qty > 0),
     PRIMARY KEY (wo_id, part_id)
 );
+
+-- The web app's runs, one per submitted report. The run itself (state, drafts,
+-- decisions) is in the LangGraph checkpointer; this is the index the work
+-- queue lists, so it needs no checkpoint reads. Not loaded from a CSV.
+CREATE TABLE runs (
+    thread_id    TEXT PRIMARY KEY,
+    report_id    TEXT NOT NULL,
+    created_at   TEXT NOT NULL,
+    updated_at   TEXT NOT NULL,
+    status       TEXT NOT NULL CHECK (status IN ('queued', 'running', 'waiting', 'done', 'error')),
+    waiting_for  TEXT CHECK (waiting_for IN ('engineer_pick', 'supervisor_review')),
+    summary      TEXT NOT NULL,  -- JSON: what the queue shows
+    error        TEXT
+);
 """
 
 # Load order matters: a table loads after the tables it references.

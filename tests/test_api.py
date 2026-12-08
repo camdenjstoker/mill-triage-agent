@@ -1,0 +1,113 @@
+"""The FastAPI backend, offline: fake agents (as in test_graph.py), a temp
+database, and the worker drained after each request."""
+
+import pytest
+from fastapi.testclient import TestClient
+from langchain_core.messages import AIMessage
+
+import triage.pipeline as pipeline
+from test_graph import Stub, agents as fake_agents, save_call
+from triage import db, past_fixes
+from triage.api import Services, create_app
+from triage.memory import open_memory
+from triage.models import CloseoutSummary
+
+FORM = dict(reporter="Test (A shift)", mill="sawmill", asset_id="SM-HYD-01",
+            description="Central hydraulic pump whining louder than normal.")
+
+
+@pytest.fixture
+def client(tmp_path, monkeypatch):
+    monkeypatch.setattr(db, "DB_PATH", tmp_path / "mill.sqlite")
+    monkeypatch.setattr(pipeline, "search", lambda *a, **k: [])
+    monkeypatch.setattr(past_fixes, "_store", None)
+    monkeypatch.delenv("DEMO_PASSCODE", raising=False)
+    db.build()
+    cp, _ = open_memory(tmp_path / "memory.sqlite")
+    replies = [save_call(1), save_call(2, title="Hydraulic pump whine, redraft"), AIMessage("Saved.")]
+    services = Services(fake_agents(cp, replies), cp)
+    with TestClient(create_app(lambda: services)) as c:
+        c.services = services
+        yield c
+
+
+def post(client, url, body):
+    r = client.post(url, json=body)
+    client.services.wait_idle()
+    return r
+
+
+def test_report_to_approved_order(client):
+    r = post(client, "/api/reports", FORM)
+    assert r.status_code == 202 and r.json()["report_id"] == "R-0001"
+    tid = r.json()["thread_id"]
+
+    run = client.get(f"/api/runs/{tid}").json()
+    assert run["status"] == "waiting" and run["waiting_for"] == "engineer_pick"
+    assert len(run["waiting"]["options"]["options"]) == 3
+    assert [s["state"] for s in run["steps"] if s["key"] == "engineer"] == ["waiting"]
+    assert "agent_messages" not in run["state"]
+
+    # The wrong person's answer is refused
+    assert client.post(f"/api/runs/{tid}/review", json={"type": "approve"}).status_code == 409
+
+    post(client, f"/api/runs/{tid}/engineer", {"pick": 1})
+    run = client.get(f"/api/runs/{tid}").json()
+    assert run["waiting_for"] == "supervisor_review" and run["waiting"]["attempt"] == 1
+    assert any(t["kind"] == "tool_call" and t["name"] == "save_work_order" for t in run["trace"]["draft"])
+
+    assert client.post(f"/api/runs/{tid}/review", json={"type": "reject"}).status_code == 422  # needs a note
+    post(client, f"/api/runs/{tid}/review", {"type": "reject", "message": "Add the strainer"})
+    run = client.get(f"/api/runs/{tid}").json()
+    assert run["waiting_for"] == "supervisor_review" and run["attempt"] == 2
+
+    post(client, f"/api/runs/{tid}/review", {"type": "approve"})
+    run = client.get(f"/api/runs/{tid}").json()
+    assert run["status"] == "done" and run["outcome"] == "approved" and run["wo_id"]
+    assert run["crew_id"] == "SM-MW" and run["state"]["route"]["channel"] == "#sm-millwrights"
+
+    queue = client.get("/api/runs").json()
+    assert queue[0]["thread_id"] == tid and queue[0]["outcome"] == "approved"
+    open_ids = [w["wo_id"] for w in client.get("/api/work-orders").json()]
+    assert run["wo_id"] in open_ids
+
+
+def test_unknown_asset_stops(client):
+    tid = post(client, "/api/reports", FORM | {"asset_id": "SM-XYZ-99"}).json()["thread_id"]
+    run = client.get(f"/api/runs/{tid}").json()
+    assert run["status"] == "done" and run["outcome"] == "not_found"
+
+
+def test_bad_form_is_rejected(client):
+    assert client.post("/api/reports", json=FORM | {"mill": "steel"}).status_code == 422
+    assert client.post("/api/reports", json=FORM | {"description": ""}).status_code == 422
+
+
+def test_passcode_and_daily_limit(client, monkeypatch):
+    monkeypatch.setenv("DEMO_PASSCODE", "mill")
+    assert client.get("/api/health").status_code == 200
+    assert client.get("/api/runs").status_code == 401
+    assert client.get("/api/runs", headers={"X-Demo-Passcode": "nope"}).status_code == 401
+    assert client.get("/api/runs", headers={"X-Demo-Passcode": "mill"}).status_code == 200
+    monkeypatch.setenv("DEMO_DAILY_RUNS", "0")
+    r = client.post("/api/reports", json=FORM, headers={"X-Demo-Passcode": "mill"})
+    assert r.status_code == 429
+
+
+def test_close_out_and_reset(client):
+    client.services.closeout_agent = Stub(CloseoutSummary(
+        symptom="Blower running hot", root_cause="Plugged inlet filter", fix="Cleaned filter", parts=[], hours=1.5))
+    r = client.post("/api/work-orders/WO-1045/close", json={"notes": "Cleaned the filter, 1.5 hrs."})
+    assert r.status_code == 200 and r.json()["wo_id"] == "WO-1045"
+    assert client.post("/api/work-orders/WO-1045/close", json={"notes": "again"}).status_code == 409
+
+    post(client, "/api/reports", FORM)
+    assert client.post("/api/demo/reset").json() == {"ok": True}
+    assert client.get("/api/runs").json() == []
+    assert "WO-1045" in [w["wo_id"] for w in client.get("/api/work-orders").json()]  # open again
+
+
+def test_scorecard_reads_results(client):
+    cards = client.get("/api/scorecard").json()
+    codex = next(c for c in cards if "codex" in c["model"])
+    assert codex["checks"]["fix"]["total"] > 0 and codex["runs"] >= 1
