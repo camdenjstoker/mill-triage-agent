@@ -29,11 +29,6 @@ def tokens(messages):
     return sum((getattr(m, "usage_metadata", None) or {}).get("total_tokens", 0) for m in messages)
 
 
-def loaded_skills(messages):
-    return [c["args"].get("name") for m in messages for c in getattr(m, "tool_calls", None) or []
-            if c["name"] == "load_skill"]
-
-
 def main():
     sys.stdout.reconfigure(encoding="utf-8")
     logging.basicConfig(level=logging.ERROR)  # keep page logs out of the table
@@ -42,7 +37,7 @@ def main():
     print(f"Model: {os.environ['AGENT_MODEL']}\n")
     rows = list(csv.DictReader(open(GOLDEN, encoding="utf-8")))
 
-    sev_ok = safety_ok = skill_ok = classified = total_tokens = 0
+    sev_ok = safety_ok = classified = total_tokens = 0
     p1_expected = p1_paged = false_pages = 0
     start = time.time()
     for r in rows:
@@ -64,19 +59,16 @@ def main():
         t = res.triage
         s_ok = t.severity == exp_sev
         f_ok = res.gate.safety_risk == (exp_safe == "1")
-        k_ok = loaded_skills(res.messages["classify"]) == ["mill_severity"]
         sev_ok += s_ok
         safety_ok += f_ok
-        skill_ok += k_ok
         flag = "ok  " if s_ok and f_ok else "MISS"
         print(f"{r['report_id']}  {flag}  sev {exp_sev}->{t.severity}  safety {exp_safe}->{int(res.gate.safety_risk)}"
-              f"  {res.outcome:8} {'' if k_ok else '[skill not loaded] '}{t.reason}")
+              f"  {res.outcome:8} {t.reason}")
 
     print(f"\nSeverity matches:      {sev_ok}/{len(rows)}   (target 25)")
     print(f"P1 paged:              {p1_paged}/{p1_expected}   (target all)")
     print(f"False pages:           {false_pages}")
     print(f"Safety risk right:     {safety_ok}/{classified}")
-    print(f"Loaded mill_severity:  {skill_ok}/{classified}")
     print(f"Tokens: {total_tokens}  ({total_tokens // len(rows)} per report), {time.time() - start:.0f}s")
 
 

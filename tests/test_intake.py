@@ -63,3 +63,8 @@ def test_made_up_or_closed_duplicate_is_ignored():
 def test_invalid_form_raises():
     with pytest.raises(ValidationError):
         intake(REPORT | {"mill": "steel_mill"}, StubAgent())
+
+
+def test_text_null_means_no_duplicate():
+    result = intake(REPORT, StubAgent("null"))
+    assert result.status == "new" and "Ignored" not in result.reason

@@ -91,14 +91,24 @@ def skills_prompt(names: list[str]) -> str:
     return "\n".join(f"- {n}: {SKILLS[n]}" for n in names)
 
 
+def read_skill(name: str) -> str:
+    """One skill's markdown, for code that puts a skill straight into a prompt."""
+    path = SKILLS_DIR / f"{name}.md"
+    if name not in SKILLS or not path.exists():
+        raise FileNotFoundError(f"No skill named {name!r}. Available: {', '.join(SKILLS)}")
+    text = path.read_text(encoding="utf-8").strip()
+    if not text:
+        raise ValueError(f"Skill {name} is empty")
+    return text
+
+
 @tool
 def load_skill(name: str) -> str:
     """Load one skill's instructions by name. Call this before the step that needs it."""
-    path = SKILLS_DIR / f"{name}.md"
-    if name not in SKILLS or not path.exists():
-        return f"No skill named {name!r}. Available: {', '.join(SKILLS)}"
-    text = path.read_text(encoding="utf-8").strip()
-    return text or f"Skill {name} is not written yet."
+    try:
+        return read_skill(name)
+    except (FileNotFoundError, ValueError) as e:
+        return str(e)
 
 
 def get_crew(crew_id: str) -> dict:

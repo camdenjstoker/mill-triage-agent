@@ -12,3 +12,4 @@ SR-10,sawmill,Wood dust fire or explosion,smoke; fire; dust buildup; hot bearing
 SR-11,both,Slips on spills,oil on floor; spill on walkway; oil all over,Barricade; absorb the spill,
 SR-12,sawmill,Kiln entry heat,kiln entry; inside kiln,Kiln below 40 C; confined space permit,Anyone down inside a kiln
 SR-13,both,Fall from height,ladder; catwalk; working above,Fall protection above 6 ft,Anyone fallen
+SR-14,pulp_paper,Kiln or boiler burner flame-out (fuel explosion on relight),flaming out; flame-out; flame out; flameout; lost flame; burner trip,Do not relight until the burner management system completes its purge; confirm fuel valves closed,"Fuel still flowing with no flame, or a relight attempted without a purge"

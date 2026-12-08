@@ -39,6 +39,9 @@ def intake(data: dict, agent) -> IntakeResult:
     # Judgment (LLM): is this the same problem as an open order?
     result = agent.invoke({"messages": [{"role": "user", "content": report_message(report)}]})
     check: IntakeCheck = result["structured_response"]
+    # Codex sometimes returns the text "null" instead of a JSON null.
+    if (check.duplicate_of or "").strip().lower() in ("", "null", "none"):
+        check = check.model_copy(update={"duplicate_of": None})
 
     # Gate 2 (code): only trust a duplicate that really is open on this asset.
     open_ids = {wo["wo_id"] for wo in get_open_work_orders(report.asset_id)}

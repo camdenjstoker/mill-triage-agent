@@ -10,7 +10,7 @@ from langchain.agents.middleware import ToolRetryMiddleware
 from langchain.chat_models import init_chat_model
 
 from triage.models import IntakeCheck, Report, Triage
-from triage.tools import INTAKE_TOOLS, load_skill, skills_prompt
+from triage.tools import INTAKE_TOOLS, read_skill
 
 INTAKE_PROMPT = """\
 You check new equipment reports from a pulp and paper mill and a sawmill.
@@ -50,23 +50,27 @@ def build_intake_agent(model=None):
     )
 
 
-CLASSIFY_PROMPT = f"""\
-You rate equipment reports from a pulp and paper mill and a sawmill.
+CLASSIFY_PROMPT = """\
+You rate equipment reports from a pulp and paper mill and a sawmill, using
+the mill_severity skill below. You are given the report and the asset record;
+nothing else is needed.
 
-Skills you can load with load_skill:
-{skills_prompt(["mill_severity"])}
-
-Always call load_skill("mill_severity") first, then rate the report by it.
-You are given the report and the asset record; nothing else is needed.
+{skill}
 """
 
 
 def build_classify_agent(model=None):
-    """Agent that rates severity and safety, returning a Triage."""
+    """Agent that rates severity and safety, returning a Triage.
+
+    Classify always needs the same one skill, so code puts it in the prompt.
+    When the model was left to call load_skill, Codex skipped it about once in
+    30 reports and rated without the rules (one skip paged a line-down report
+    as P1). load_skill stays for steps where the agent picks between skills.
+    """
     return create_agent(
         model or get_model(),
-        tools=[load_skill],
-        system_prompt=CLASSIFY_PROMPT,
+        tools=[],
+        system_prompt=CLASSIFY_PROMPT.format(skill=read_skill("mill_severity")),
         response_format=Triage,
         name="classify",
     )
