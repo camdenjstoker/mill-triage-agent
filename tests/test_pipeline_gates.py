@@ -41,3 +41,17 @@ def test_emergency_duplicate_still_pages():
 def test_ordinary_duplicate_stops():
     res = run_report(REPORT | {"description": "Hydraulic pump whining under load"}, agents("P3"))
     assert res.outcome == "duplicate"
+
+
+def test_safety_risk_carries_controls(monkeypatch):
+    """A safety risk that is not an emergency searches with its required controls attached."""
+    import triage.pipeline as pipeline
+    from triage.models import MatchPick
+
+    monkeypatch.setattr(pipeline, "propose_options", lambda run, *a, **k: run)
+    triage = Triage(severity="P2", safety_flag=True, category="hydraulic", reason="r", confidence="high")
+    a = SimpleNamespace(intake=Stub(IntakeCheck(duplicate_of=None, reason="no open order")),
+                        classify=Stub(triage), search=Stub(MatchPick(wo_id=None, reason="none")),
+                        options=None, options_safety=None)
+    res = run_report(REPORT | {"description": "Hydraulic oil spraying from a hose by the carriage."}, a)
+    assert res.gate.safety_risk and res.safety_controls

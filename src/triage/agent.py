@@ -7,7 +7,7 @@ import sqlite3
 
 from dotenv import load_dotenv
 from langchain.agents import create_agent
-from langchain.agents.middleware import ToolRetryMiddleware
+from langchain.agents.middleware import ModelRetryMiddleware, ToolRetryMiddleware
 # ToolStrategy sends a validation error (e.g. a reason over 200 characters) back to
 # the model to fix. Passing the bare model class let one such error crash a run.
 from langchain.agents.structured_output import ToolStrategy
@@ -32,6 +32,13 @@ one-line reason. Do not classify severity or suggest fixes; later steps do that.
 """
 
 
+def model_retry() -> ModelRetryMiddleware:
+    """Retry a failed model call (connection drop, rate limit, 5xx) with backoff.
+    on_failure="error": a call that still fails raises instead of handing the
+    agent an error message as if the model had said it."""
+    return ModelRetryMiddleware(max_retries=3, initial_delay=2.0, on_failure="error")
+
+
 def get_model():
     """The chat model named in AGENT_MODEL, e.g. 'openai:gpt-5.3-codex'."""
     load_dotenv()
@@ -46,6 +53,7 @@ def build_intake_agent(model=None):
         system_prompt=INTAKE_PROMPT,
         response_format=ToolStrategy(IntakeCheck),
         middleware=[
+            model_retry(),
             # A locked or busy database is worth retrying; bad SQL or a missing
             # table is a bug and should fail loudly instead.
             ToolRetryMiddleware(max_retries=2, retry_on=(sqlite3.OperationalError,), initial_delay=0.5),
@@ -76,6 +84,7 @@ def build_classify_agent(model=None):
         tools=[],
         system_prompt=CLASSIFY_PROMPT.format(skill=read_skill("mill_severity")),
         response_format=ToolStrategy(Triage),
+        middleware=[model_retry()],
         name="classify",
     )
 
@@ -123,7 +132,7 @@ def build_search_agent(model=None):
         tools=SEARCH_TOOLS,
         system_prompt=SEARCH_PROMPT,
         response_format=ToolStrategy(MatchPick),
-        middleware=[ToolRetryMiddleware(max_retries=2, retry_on=(sqlite3.OperationalError,), initial_delay=0.5)],
+        middleware=[model_retry(), ToolRetryMiddleware(max_retries=2, retry_on=(sqlite3.OperationalError,), initial_delay=0.5)],
         name="search",
     )
 
@@ -154,6 +163,7 @@ def build_options_agent(model=None, safety: bool = False):
         tools=[],
         system_prompt=OPTIONS_PROMPT.format(skills="\n\n".join(skills)),
         response_format=ToolStrategy(TroubleshootOptions),
+        middleware=[model_retry()],
         name="options_safety" if safety else "options",
     )
 
@@ -211,6 +221,7 @@ def build_draft_agent(model=None, checkpointer=None, safety: bool = False):
         context_schema=DraftContext,
         checkpointer=checkpointer,
         middleware=[
+            model_retry(),
             ToolCallLimitMiddleware(tool_name="save_work_order", run_limit=3, exit_behavior="end"),
             HumanInTheLoopMiddleware(interrupt_on={"save_work_order": {
                 "allowed_decisions": ["approve", "reject"],

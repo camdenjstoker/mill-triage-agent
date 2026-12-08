@@ -12,7 +12,7 @@ from langchain.agents import create_agent
 from langchain.agents.structured_output import ToolStrategy
 
 from triage import db, past_fixes
-from triage.agent import get_model
+from triage.agent import get_model, model_retry
 from triage.models import CloseoutSummary, PastFix
 from triage.tools import read_skill
 
@@ -33,6 +33,7 @@ def build_closeout_agent(model=None):
         tools=[],
         system_prompt=CLOSEOUT_PROMPT.format(skill=read_skill("closeout_summary")),
         response_format=ToolStrategy(CloseoutSummary),
+        middleware=[model_retry()],
         name="closeout",
     )
 

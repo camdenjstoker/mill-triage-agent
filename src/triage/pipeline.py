@@ -134,6 +134,7 @@ def run_report(data: dict, agents: Agents, supervisor=None, engineer=None) -> Ru
     if got.status == "duplicate":
         run.outcome, run.why = "duplicate", got.reason
         return run
+    if gate.safety_risk:
         # Safety risk, not an emergency: search like any report, controls go first
         run.safety_controls = [r["required_controls"] for r in gate.rules]
 
