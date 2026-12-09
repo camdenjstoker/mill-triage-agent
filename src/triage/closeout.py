@@ -5,6 +5,7 @@
       -> add it to the past-fix vector store (code)
 """
 
+import json
 from contextlib import closing
 from datetime import datetime
 
@@ -13,7 +14,7 @@ from langchain.agents.structured_output import ToolStrategy
 
 from triage import db, past_fixes
 from triage.agent import get_model, model_retry
-from triage.models import CloseoutSummary, PastFix
+from triage.models import CloseoutSummary, OtherCost, PartLine, PastFix, UsedPart
 from triage.tools import read_skill
 
 CLOSEOUT_PROMPT = """\
@@ -60,11 +61,11 @@ def mill_parts(mill: str) -> str:
     return "\n".join(f"- {r['part_id']}: {r['description']}" for r in rows)
 
 
-def check_parts(summary: CloseoutSummary, mill: str) -> list[str]:
+def check_parts(lines, mill: str) -> list[str]:
     """Every part used must exist at this mill. Stock is not checked: it was used."""
     errors = []
     with closing(db.connect()) as conn:
-        for line in summary.parts:
+        for line in lines:
             part = conn.execute("SELECT mill FROM parts_inventory WHERE part_id = ?", (line.part_id,)).fetchone()
             if part is None:
                 errors.append(f"part {line.part_id} does not exist")
@@ -73,43 +74,83 @@ def check_parts(summary: CloseoutSummary, mill: str) -> list[str]:
     return errors
 
 
-def close_order(wo: dict, summary: CloseoutSummary, closed_at: str) -> None:
-    """Write the summary onto the order, mark it closed, and record the parts used."""
+def catalog(part_ids: list[str]) -> dict[str, dict]:
+    with closing(db.connect()) as conn:
+        rows = conn.execute(
+            f"SELECT part_id, description, unit_cost FROM parts_inventory WHERE part_id IN ({','.join('?' * len(part_ids))})",
+            part_ids).fetchall()
+    return {r["part_id"]: dict(r) for r in rows}
+
+
+def close_order(wo: dict, summary: CloseoutSummary, closed_at: str, *, prices: dict[str, float | None] | None = None,
+                notes: str | None = None, closed_by: str | None = None, other_costs: list[OtherCost] = ()) -> None:
+    """Write the summary onto the order, mark it closed, and record the parts used
+    with the price of each (the crew's, else the catalog's)."""
+    prices = prices or {}
+    known = catalog([p.part_id for p in summary.parts]) if summary.parts else {}
     with closing(db.connect()) as conn, conn:
         conn.execute(
-            """UPDATE work_orders SET status = 'closed', symptom = ?, root_cause = ?, fix = ?,
-                      hours = ?, closed_at = ? WHERE wo_id = ?""",
-            (summary.symptom, summary.root_cause, summary.fix, summary.hours, closed_at, wo["wo_id"]),
+            """UPDATE work_orders SET status = 'closed', symptom = ?, root_cause = ?, fix = ?, hours = ?,
+                      closed_at = ?, closeout_notes = ?, closed_by = ?, other_costs = ? WHERE wo_id = ?""",
+            (summary.symptom, summary.root_cause, summary.fix, summary.hours, closed_at, notes, closed_by,
+             json.dumps([c.model_dump() for c in other_costs]) if other_costs else None, wo["wo_id"]),
         )
         conn.execute("DELETE FROM work_order_parts WHERE wo_id = ?", (wo["wo_id"],))
-        conn.executemany("INSERT INTO work_order_parts (wo_id, part_id, qty) VALUES (?, ?, ?)",
-                         [(wo["wo_id"], p.part_id, p.qty) for p in summary.parts])
+        conn.executemany(
+            "INSERT INTO work_order_parts (wo_id, part_id, qty, unit_cost) VALUES (?, ?, ?, ?)",
+            [(wo["wo_id"], p.part_id, p.qty,
+              prices.get(p.part_id) if prices.get(p.part_id) is not None else (known.get(p.part_id) or {}).get("unit_cost"))
+             for p in summary.parts])
 
 
-def close_out(wo_id: str, notes: str, agent, closed_at: str | None = None) -> PastFix:
+def close_out(wo_id: str, notes: str, agent, closed_at: str | None = None, *, parts: list[UsedPart] | None = None,
+              hours: float | None = None, other_costs: list[OtherCost] = (), closed_by: str | None = None) -> PastFix:
     """Summarize the notes, close the order, and make it searchable.
 
-    A part the agent names that does not exist goes back to it once with the
-    errors; if it still fails, nothing is written and ValueError is raised.
+    parts: what the crew entered on the form. When given, that list is the record
+    (the agent only writes the text); when None, the agent maps the parts the notes
+    name to part_ids. A part the agent names that does not exist goes back to it
+    once with the errors; if it still fails, nothing is written and ValueError is raised.
+    hours: the crew's labour hours, which win over the agent's reading of the notes.
     """
     wo = open_order(wo_id)
+    if parts is not None:
+        merged: dict[str, UsedPart] = {}
+        for line in parts:  # the same part twice on the form is one line
+            if line.part_id in merged:
+                line = line.model_copy(update={"qty": merged[line.part_id].qty + line.qty})
+            merged[line.part_id] = line
+        parts = list(merged.values())
+        if errors := check_parts(parts, wo["mill"]):
+            raise ValueError(f"{wo_id}: " + "; ".join(errors))
+        names = catalog([p.part_id for p in parts]) if parts else {}
+        parts_text = ("Parts the crew used (from their form; this is the full list):\n"
+                      + ("\n".join(f"- {p.part_id} x{p.qty}: {names[p.part_id]['description']}" for p in parts) or "- none"))
+    else:
+        parts_text = f"Parts stocked at this mill (map the parts the notes name to these part_ids):\n{mill_parts(wo['mill'])}"
     message = (
         f"Work order {wo_id} on {wo['asset_name']} ({wo['asset_id']}), {wo['mill']} mill.\n"
         f"Reported: {wo['symptom']}\nCrew: {wo['crew_id']}\n\nClose-out notes from the crew:\n{notes}\n\n"
-        f"Parts stocked at this mill (map the parts the notes name to these part_ids):\n{mill_parts(wo['mill'])}"
+        + (f"Labour hours logged by the crew: {hours:g}\n\n" if hours else "")
+        + parts_text
     )
     messages = [{"role": "user", "content": message}]
     for _ in range(2):
         result = agent.invoke({"messages": messages})
         summary: CloseoutSummary = result["structured_response"]
-        errors = check_parts(summary, wo["mill"])
+        if parts is not None:  # the crew's list is the record
+            summary = summary.model_copy(update={"parts": [PartLine(part_id=p.part_id, qty=p.qty) for p in parts]})
+        errors = check_parts(summary.parts, wo["mill"])
         if not errors:
             break
         messages = result["messages"] + [{"role": "user", "content": "Fix these and summarize again:\n- " + "\n- ".join(errors)}]
     else:
         raise ValueError(f"{wo_id}: close-out parts still invalid: {errors}")
+    if hours:
+        summary = summary.model_copy(update={"hours": hours})
 
     closed_at = closed_at or datetime.now().strftime("%Y-%m-%d %H:%M")
-    close_order(wo, summary, closed_at)
+    close_order(wo, summary, closed_at, prices={p.part_id: p.unit_cost for p in parts or []},
+                notes=notes, closed_by=closed_by, other_costs=list(other_costs))
     past_fixes.add_fix(wo_id)
     return PastFix(**summary.model_dump(), wo_id=wo_id, asset_id=wo["asset_id"], mill=wo["mill"], closed_at=closed_at)

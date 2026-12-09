@@ -107,6 +107,32 @@ export interface WorkOrder {
   safety_flag: boolean; symptom: string; crew_id: string; reported_at: string; closed_at: string | null
 }
 
+export interface Part {
+  part_id: string; description: string; mill: Mill; qty_on_hand: number; storeroom_location: string; unit_cost: number | null
+}
+
+export interface OtherCost { description: string; amount: number }
+
+export interface WorkOrderDetail {
+  wo_id: string; status: 'approved' | 'in_progress' | 'closed'; priority: Severity; safety_flag: boolean
+  title: string | null; symptom: string; reported_at: string
+  asset: { asset_id: string; name: string; mill: Mill; area: string; criticality: string }
+  crew: { crew_id: string; trade: string; cmms_queue: string; channel: string; on_call_supervisor: string }
+  plan: { likely_cause: string; steps: string[]; loto_required: boolean; permits: string[]; est_hours: number } | null
+  report: { thread_id: string; report_id: string; reporter: string | null; description: string | null; submitted_at: string | null } | null
+  parts: { part_id: string; qty: number; description: string; storeroom_location: string; qty_on_hand: number; unit_cost: number | null; line_total: number | null }[]
+  other_costs: OtherCost[]
+  costs: { parts: number; other: number; total: number; missing_prices: number }
+  closeout: { root_cause: string | null; fix: string | null; hours: number | null; notes: string | null; closed_by: string | null; closed_at: string | null } | null
+}
+
+export interface CloseoutIn {
+  notes: string
+  hours?: number | null
+  parts?: { part_id: string; qty: number; unit_cost?: number | null }[] | null
+  other_costs?: OtherCost[]
+}
+
 export interface PastFix {
   wo_id: string; asset_id: string; asset_name?: string; mill?: Mill; symptom: string
   root_cause?: string; cause?: string; fix: string; parts: PartLine[]; hours?: number; crew_id?: string
@@ -167,7 +193,9 @@ export const api = {
     post<RunRow>(`/runs/${encodeURIComponent(id)}/review`, { type, message }),
   assets: () => call<Asset[]>('/assets'),
   workOrders: (status: 'open' | 'closed' | 'all' = 'open') => call<WorkOrder[]>(`/work-orders?status=${status}`),
-  closeOut: (wo_id: string, notes: string) => post<PastFix>(`/work-orders/${encodeURIComponent(wo_id)}/close`, { notes }),
+  workOrder: (wo_id: string) => call<WorkOrderDetail>(`/work-orders/${encodeURIComponent(wo_id)}`),
+  parts: (mill: Mill) => call<Part[]>(`/parts?mill=${mill}`),
+  closeOut: (wo_id: string, body: CloseoutIn) => post<PastFix>(`/work-orders/${encodeURIComponent(wo_id)}/close`, body),
   pastFixes: (q: string, mill: Mill | '') => {
     const p = new URLSearchParams()
     if (q) p.set('q', q)

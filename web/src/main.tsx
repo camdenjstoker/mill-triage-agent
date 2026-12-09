@@ -11,6 +11,7 @@ import PastFixes from './pages/PastFixes'
 import Queue from './pages/Queue'
 import RunPage from './pages/RunPage'
 import Scorecard from './pages/Scorecard'
+import WorkOrderPage from './pages/WorkOrderPage'
 import WorkOrders from './pages/WorkOrders'
 import type { Action } from './session'
 import { ROLE_INFO, can, useUser } from './session'
@@ -41,6 +42,7 @@ createRoot(document.getElementById('root')!).render(
             <Route path="new" element={<Allow action="submit_report"><NewReport /></Allow>} />
             <Route path="runs/:id" element={<RunPage />} />
             <Route path="work-orders" element={<WorkOrders />} />
+            <Route path="work-orders/:id" element={<WorkOrderPage />} />
             <Route path="past-fixes" element={<PastFixes />} />
             <Route path="scorecard" element={<Allow action="scorecard"><Scorecard /></Allow>} />
             <Route path="*" element={<Navigate to="/" replace />} />

@@ -1,6 +1,7 @@
 """Plain-Python control flow: gates, checks and routing. No LLM decides here."""
 
 import csv
+import json
 import logging
 import re
 from contextlib import closing
@@ -228,11 +229,13 @@ def save_approved(draft: WorkOrderDraft, ctx) -> str:
     with closing(db.connect()) as conn, conn:
         n = conn.execute("SELECT MAX(CAST(SUBSTR(wo_id, 4) AS INTEGER)) FROM work_orders").fetchone()[0]
         wo_id = f"WO-{(n or 1000) + 1}"
+        plan = draft.model_dump(include={"likely_cause", "steps", "loto_required", "permits", "est_hours"}, mode="json")
         conn.execute(
             """INSERT INTO work_orders (wo_id, asset_id, status, priority, safety_flag, symptom,
-                                        crew_id, reported_at)
-               VALUES (?, ?, 'approved', ?, ?, ?, ?, ?)""",
-            (wo_id, ctx.asset_id, ctx.priority, int(ctx.safety_flag), draft.problem, draft.crew_id, ctx.reported_at),
+                                        crew_id, reported_at, report_id, title, plan)
+               VALUES (?, ?, 'approved', ?, ?, ?, ?, ?, ?, ?, ?)""",
+            (wo_id, ctx.asset_id, ctx.priority, int(ctx.safety_flag), draft.problem, draft.crew_id, ctx.reported_at,
+             ctx.report_id, draft.title, json.dumps(plan)),
         )
         conn.executemany("INSERT INTO work_order_parts (wo_id, part_id, qty) VALUES (?, ?, ?)",
                          [(wo_id, p.part_id, p.qty) for p in draft.parts])

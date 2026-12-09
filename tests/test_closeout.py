@@ -6,7 +6,7 @@ import pytest
 
 from triage import db, past_fixes
 from triage.closeout import close_out
-from triage.models import CloseoutSummary
+from triage.models import CloseoutSummary, OtherCost, UsedPart
 
 
 @pytest.fixture(autouse=True)
@@ -58,3 +58,38 @@ def test_still_bad_after_retry_writes_nothing():
 def test_closed_order_cannot_be_closed_again():
     with pytest.raises(ValueError, match="already closed"):
         close_out("WO-1001", "notes", Stub())
+
+
+def test_crew_parts_and_prices_are_the_record():
+    """The form's parts win over the agent's; prices default to the catalog."""
+    agent = Stub(summary([{"part_id": "SM-NOPE", "qty": 9}]))  # ignored: the crew listed parts
+    close_out("WO-1043", "Swapped both bearings and the motor", agent, hours=4.5, closed_by="Kim (Maintenance crew)",
+              parts=[UsedPart(part_id="SM-KLN-BRG", qty=2, unit_cost=55), UsedPart(part_id="SM-KLN-MTR", qty=1)],
+              other_costs=[OtherCost(description="Crane rental", amount=300)])
+    with closing(db.connect()) as conn:
+        row = conn.execute("SELECT hours, closed_by, closeout_notes, other_costs FROM work_orders WHERE wo_id = 'WO-1043'").fetchone()
+        parts = conn.execute("SELECT part_id, qty, unit_cost FROM work_order_parts WHERE wo_id = 'WO-1043' ORDER BY part_id").fetchall()
+    assert row["hours"] == 4.5 and row["closed_by"] == "Kim (Maintenance crew)"
+    assert row["closeout_notes"].startswith("Swapped") and "Crane rental" in row["other_costs"]
+    assert [tuple(p) for p in parts] == [("SM-KLN-BRG", 2, 55.0), ("SM-KLN-MTR", 1, 3900.0)]
+    assert agent.calls == 1
+
+
+def test_crew_part_from_the_other_mill_is_refused_before_the_agent_runs():
+    agent = Stub()
+    with pytest.raises(ValueError, match="other mill"):
+        close_out("WO-1043", "notes", agent, parts=[UsedPart(part_id="PP-BRG-22328", qty=1)])
+    assert agent.calls == 0
+
+
+def test_upgrade_adds_new_columns_to_an_old_database(tmp_path):
+    old = tmp_path / "old.sqlite"
+    with closing(db.connect(old)) as conn, conn:
+        conn.execute("CREATE TABLE parts_inventory (part_id TEXT PRIMARY KEY, description TEXT)")
+        conn.execute("INSERT INTO parts_inventory VALUES ('SM-KLN-BRG', 'bearing')")
+        conn.execute("CREATE TABLE work_orders (wo_id TEXT PRIMARY KEY)")
+        conn.execute("CREATE TABLE work_order_parts (wo_id TEXT, part_id TEXT, qty INTEGER)")
+    assert "work_orders.plan" in db.upgrade(old)
+    assert db.upgrade(old) == []  # safe to rerun
+    with closing(db.connect(old)) as conn:
+        assert conn.execute("SELECT unit_cost FROM parts_inventory").fetchone()[0] == 48.0

@@ -9,6 +9,7 @@ Rebuild:  uv run python -m triage.db
 
 import csv
 import sqlite3
+from contextlib import closing
 from pathlib import Path
 
 DATA_DIR = Path(__file__).resolve().parents[2] / "data"
@@ -40,7 +41,8 @@ CREATE TABLE parts_inventory (
     mill               TEXT NOT NULL CHECK (mill IN ('pulp_paper', 'sawmill')),
     qty_on_hand        INTEGER NOT NULL CHECK (qty_on_hand >= 0),
     min_qty            INTEGER NOT NULL DEFAULT 0,
-    storeroom_location TEXT NOT NULL
+    storeroom_location TEXT NOT NULL,
+    unit_cost          REAL CHECK (unit_cost >= 0)  -- catalog price, for close-out estimates
 );
 
 -- Every saved work order, in its lifecycle: approved -> in_progress -> closed.
@@ -58,7 +60,15 @@ CREATE TABLE work_orders (
     hours        REAL CHECK (hours > 0),
     crew_id      TEXT NOT NULL REFERENCES crew_map (crew_id),
     reported_at  TEXT NOT NULL,
-    closed_at    TEXT
+    closed_at    TEXT,
+    -- The approved plan, saved with the order so the crew can open it.
+    report_id    TEXT,
+    title        TEXT,
+    plan         TEXT,  -- JSON: likely_cause, steps, loto_required, permits, est_hours
+    -- What the crew entered at close-out.
+    closeout_notes TEXT,
+    closed_by    TEXT,
+    other_costs  TEXT   -- JSON: [{description, amount}], e.g. a vendor part or a rental
 );
 
 -- Parts used (closed orders) or needed (open orders), one row per part.
@@ -66,6 +76,7 @@ CREATE TABLE work_order_parts (
     wo_id    TEXT NOT NULL REFERENCES work_orders (wo_id),
     part_id  TEXT NOT NULL REFERENCES parts_inventory (part_id),
     qty      INTEGER NOT NULL CHECK (qty > 0),
+    unit_cost REAL CHECK (unit_cost >= 0),  -- set at close-out: the price the crew used
     PRIMARY KEY (wo_id, part_id)
 );
 
@@ -97,6 +108,32 @@ def connect(db_path: Path | None = None) -> sqlite3.Connection:
     conn.row_factory = sqlite3.Row
     conn.execute("PRAGMA foreign_keys = ON")
     return conn
+
+
+# Columns added after the first deploy. upgrade() adds them to a database built
+# before they existed (the Railway volume keeps its database across deploys).
+ADDED_COLUMNS = {
+    "parts_inventory": ["unit_cost REAL"],
+    "work_orders": ["report_id TEXT", "title TEXT", "plan TEXT", "closeout_notes TEXT",
+                    "closed_by TEXT", "other_costs TEXT"],
+    "work_order_parts": ["unit_cost REAL"],
+}
+
+
+def upgrade(db_path: Path | None = None, csv_dir: Path = DATA_DIR) -> list[str]:
+    """Add missing columns and fill in catalog prices the seed has. Safe to rerun."""
+    added = []
+    with closing(connect(db_path)) as conn, conn:
+        for table, cols in ADDED_COLUMNS.items():
+            have = {r["name"] for r in conn.execute(f"PRAGMA table_info({table})")}
+            for col in cols:
+                if col.split()[0] not in have:
+                    conn.execute(f"ALTER TABLE {table} ADD COLUMN {col}")
+                    added.append(f"{table}.{col.split()[0]}")
+        with open(csv_dir / "parts_inventory.csv", newline="", encoding="utf-8") as f:
+            prices = [(r["unit_cost"], r["part_id"]) for r in csv.DictReader(f) if r.get("unit_cost")]
+        conn.executemany("UPDATE parts_inventory SET unit_cost = ? WHERE part_id = ? AND unit_cost IS NULL", prices)
+    return added
 
 
 def build(db_path: Path | None = None, csv_dir: Path = DATA_DIR) -> dict[str, int]:

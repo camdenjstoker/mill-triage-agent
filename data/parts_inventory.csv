@@ -1,31 +1,31 @@
-part_id,description,mill,qty_on_hand,min_qty,storeroom_location
-PP-BRG-22328,Spherical roller bearing 22328 CC/W33 (press roll),pulp_paper,2,1,PP-A-03-2
-PP-BRG-23152,Spherical roller bearing 23152 (dryer can),pulp_paper,1,1,PP-A-03-4
-PP-SEAL-FP,Fan pump mechanical seal kit,pulp_paper,1,1,PP-B-01-1
-PP-RJ-DRY,Dryer rotary joint seal ring kit,pulp_paper,3,2,PP-B-02-3
-PP-REF-PLT,"Refiner plate set, 34 in",pulp_paper,2,2,PP-C-01-1
-PP-WSH-SEAL,Washer drum end seal,pulp_paper,0,1,PP-C-02-2
-PP-VFD-FAN,Drive cabinet cooling fan,pulp_paper,4,2,PP-E-01-1
-PP-QCS-BELT,QCS scanner traverse drive belt,pulp_paper,1,1,PP-E-02-4
-PP-CLO2-SEAL,"ClO2 mixer shaft seal, titanium",pulp_paper,1,1,PP-B-03-1
-PP-KILN-UV,Kiln burner UV flame scanner,pulp_paper,2,1,PP-E-03-2
-PP-BLW-BELT,Aeration blower V-belt set B-112,pulp_paper,6,2,PP-D-01-3
-PP-SPT-HOSE,Smelt spout cooling water hose,pulp_paper,2,1,PP-B-04-1
-PP-PT-100,PT100 RTD temperature sensor,pulp_paper,8,4,PP-E-03-5
-PP-PRX-SNS,8 mm proximity vibration probe,pulp_paper,3,2,PP-E-03-6
-PP-COUP-GRID,"Grid coupling element, size 1090",pulp_paper,2,1,PP-A-05-1
-SM-BAND-8,"Headrig band saw blade, 8 in",sawmill,12,6,SM-FILE-RACK-1
-SM-GUIDE-HR,Headrig saw guide pad set,sawmill,4,2,SM-FILE-BIN-2
-SM-DEB-TIP,Debarker carbide tip,sawmill,24,12,SM-A-01-1
-SM-DEB-ARM-BSH,Debarker arm bushing,sawmill,6,4,SM-A-01-2
-SM-CANT-KNF,Chipping canter knife set,sawmill,10,6,SM-FILE-BIN-4
-SM-EDG-LSR,Edger scanner laser head,sawmill,1,1,SM-E-01-1
-SM-TRIM-SAW,"Trimmer saw, 36 in carbide",sawmill,15,8,SM-FILE-RACK-3
-SM-CHN-81X,"81X conveyor chain, 10 ft",sawmill,5,2,SM-B-02-1
-SM-CHN-SPR,"81X drive sprocket, 12 tooth",sawmill,2,1,SM-B-02-2
-SM-KLN-MTR,"Kiln fan motor, 15 hp TEFC",sawmill,1,1,SM-C-01-1
-SM-KLN-BRG,Kiln fan motor bearing 6309,sawmill,6,4,SM-C-01-2
-SM-PLN-HD,Planer cutterhead knife set,sawmill,4,2,SM-FILE-BIN-6
-SM-HYD-PMP,Hydraulic piston pump A10V,sawmill,0,1,SM-D-01-1
-SM-HYD-FLT,Hydraulic return filter element,sawmill,10,4,SM-D-01-2
-SM-HYD-HOSE,"Hydraulic hose, 1 in 4-wire",sawmill,6,3,SM-D-02-1
+part_id,description,mill,qty_on_hand,min_qty,storeroom_location,unit_cost
+PP-BRG-22328,Spherical roller bearing 22328 CC/W33 (press roll),pulp_paper,2,1,PP-A-03-2,2850.00
+PP-BRG-23152,Spherical roller bearing 23152 (dryer can),pulp_paper,1,1,PP-A-03-4,4200.00
+PP-SEAL-FP,Fan pump mechanical seal kit,pulp_paper,1,1,PP-B-01-1,1650.00
+PP-RJ-DRY,Dryer rotary joint seal ring kit,pulp_paper,3,2,PP-B-02-3,780.00
+PP-REF-PLT,"Refiner plate set, 34 in",pulp_paper,2,2,PP-C-01-1,9400.00
+PP-WSH-SEAL,Washer drum end seal,pulp_paper,0,1,PP-C-02-2,1150.00
+PP-VFD-FAN,Drive cabinet cooling fan,pulp_paper,4,2,PP-E-01-1,185.00
+PP-QCS-BELT,QCS scanner traverse drive belt,pulp_paper,1,1,PP-E-02-4,340.00
+PP-CLO2-SEAL,"ClO2 mixer shaft seal, titanium",pulp_paper,1,1,PP-B-03-1,5200.00
+PP-KILN-UV,Kiln burner UV flame scanner,pulp_paper,2,1,PP-E-03-2,1450.00
+PP-BLW-BELT,Aeration blower V-belt set B-112,pulp_paper,6,2,PP-D-01-3,210.00
+PP-SPT-HOSE,Smelt spout cooling water hose,pulp_paper,2,1,PP-B-04-1,260.00
+PP-PT-100,PT100 RTD temperature sensor,pulp_paper,8,4,PP-E-03-5,95.00
+PP-PRX-SNS,8 mm proximity vibration probe,pulp_paper,3,2,PP-E-03-6,620.00
+PP-COUP-GRID,"Grid coupling element, size 1090",pulp_paper,2,1,PP-A-05-1,480.00
+SM-BAND-8,"Headrig band saw blade, 8 in",sawmill,12,6,SM-FILE-RACK-1,640.00
+SM-GUIDE-HR,Headrig saw guide pad set,sawmill,4,2,SM-FILE-BIN-2,220.00
+SM-DEB-TIP,Debarker carbide tip,sawmill,24,12,SM-A-01-1,38.00
+SM-DEB-ARM-BSH,Debarker arm bushing,sawmill,6,4,SM-A-01-2,145.00
+SM-CANT-KNF,Chipping canter knife set,sawmill,10,6,SM-FILE-BIN-4,410.00
+SM-EDG-LSR,Edger scanner laser head,sawmill,1,1,SM-E-01-1,6800.00
+SM-TRIM-SAW,"Trimmer saw, 36 in carbide",sawmill,15,8,SM-FILE-RACK-3,295.00
+SM-CHN-81X,"81X conveyor chain, 10 ft",sawmill,5,2,SM-B-02-1,520.00
+SM-CHN-SPR,"81X drive sprocket, 12 tooth",sawmill,2,1,SM-B-02-2,360.00
+SM-KLN-MTR,"Kiln fan motor, 15 hp TEFC",sawmill,1,1,SM-C-01-1,3900.00
+SM-KLN-BRG,Kiln fan motor bearing 6309,sawmill,6,4,SM-C-01-2,48.00
+SM-PLN-HD,Planer cutterhead knife set,sawmill,4,2,SM-FILE-BIN-6,730.00
+SM-HYD-PMP,Hydraulic piston pump A10V,sawmill,0,1,SM-D-01-1,7600.00
+SM-HYD-FLT,Hydraulic return filter element,sawmill,10,4,SM-D-01-2,85.00
+SM-HYD-HOSE,"Hydraulic hose, 1 in 4-wire",sawmill,6,3,SM-D-02-1,175.00

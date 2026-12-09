@@ -129,6 +129,21 @@ class CloseoutSummary(BaseModel):
     hours: float = Field(gt=0)
 
 
+class UsedPart(BaseModel):
+    """A part the crew says they used, entered on the close-out form."""
+
+    part_id: str = Field(min_length=1, max_length=40)
+    qty: int = Field(gt=0, le=1000)
+    unit_cost: float | None = Field(None, ge=0, le=1_000_000, description="Blank = the catalog price")
+
+
+class OtherCost(BaseModel):
+    """A cost that is not a stocked part: a vendor part, a rental, an outside service."""
+
+    description: str = Field(min_length=1, max_length=200)
+    amount: float = Field(ge=0, le=10_000_000)
+
+
 class PastFix(CloseoutSummary):
     """A closed work order, as stored and as search_past_fixes returns it."""
 

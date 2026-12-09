@@ -89,8 +89,9 @@ An agent run takes 10–30 s, so a POST queues the work and returns at once; the
 | `GET /api/runs/{thread_id}` | One run: state, steps (done / waiting), each agent's tool calls, tokens |
 | `POST /api/runs/{thread_id}/engineer` | Engineer: `{"pick": 0-2}` or `{"pick": null}` (they write their own plan) |
 | `POST /api/runs/{thread_id}/review` | Supervisor: `{"type": "approve"}` or `{"type": "reject", "message": "..."}` |
-| `GET /api/assets`, `GET /api/work-orders`, `GET /api/past-fixes?q=` | Mill data for the forms and lists |
-| `POST /api/work-orders/{wo_id}/close` | Crew: notes → close-out agent → a new past fix |
+| `GET /api/assets`, `GET /api/work-orders`, `GET /api/past-fixes?q=`, `GET /api/parts?mill=` | Mill data for the forms and lists (parts include storeroom prices) |
+| `GET /api/work-orders/{wo_id}` | One order: machine, crew, approved plan, parts with storeroom and price, cost total, its report, the close-out |
+| `POST /api/work-orders/{wo_id}/close` | Crew: `notes`, optional `hours`, `parts` (`part_id`, `qty`, optional `unit_cost`) and `other_costs` → close-out agent → a new past fix. Parts on the form are the record; leave them out and the agent reads them from the notes |
 | `GET /api/scorecard` | The newest eval results per model, from `evals/results/` |
 | `POST /api/demo/reset` | Admin: back to the seed data, rebuild the database and store, delete every run's threads |
 
@@ -124,7 +125,8 @@ cd web && npm install && npm run dev     # terminal 2: http://localhost:5173 (/a
 | Work queue (`/`) | Every run; items that need a person on top; counts of paged, approvals, engineer reviews, routed |
 | New report (`/new`) | The operator's form, with 4 golden-set examples to try in one click |
 | Run (`/runs/:id`) | Each step as it runs (code / AI / you), the past fix it follows, each agent's tool calls, and the action: pick an option (engineer) or approve / reject with a note (supervisor) |
-| Open work orders (`/work-orders`) | Open orders; close one out with the crew's notes to make a new past fix |
+| Open work orders (`/work-orders`) | Open orders; click one for its detail page |
+| Work order (`/work-orders/:id`) | The plan, LOTO and permits, parts with storeroom location and price, and the crew's close-out: what was done, hours, parts used (prices editable), other costs and a running total |
 | Past fixes (`/past-fixes`) | Closed orders, searchable the way a reporter would say it |
 | Scorecard (`/scorecard`) | The newest eval results per model, with misses ranked by how often they happen |
 

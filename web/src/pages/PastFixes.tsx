@@ -1,5 +1,6 @@
 import { useQuery } from '@tanstack/react-query'
 import { useState } from 'react'
+import { Link } from 'react-router'
 import type { Mill } from '../api'
 import { MILLS, api } from '../api'
 import { Card, ErrorNote, Spinner, button, input } from '../ui'
@@ -33,7 +34,7 @@ export default function PastFixes() {
         {fixes.data?.map((f) => (
           <Card key={f.wo_id} className="flex flex-col gap-1.5 p-4 text-sm">
             <div className="flex items-center justify-between gap-2">
-              <span className="font-mono font-semibold">{f.wo_id}</span>
+              <Link to={`/work-orders/${encodeURIComponent(f.wo_id)}`} className="font-mono font-semibold text-accent hover:underline">{f.wo_id}</Link>
               {f.score != null
                 ? <span className="rounded-full bg-accent-bg px-2 py-0.5 text-xs font-semibold text-accent-strong">similarity {f.score}</span>
                 : <span className="text-xs text-muted">{f.closed_at?.slice(0, 10)}</span>}

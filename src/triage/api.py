@@ -19,6 +19,7 @@ serves the React frontend, so production is one service on one origin.
 """
 
 import csv
+import json
 import os
 import secrets
 from concurrent.futures import ThreadPoolExecutor
@@ -36,7 +37,7 @@ from pydantic import BaseModel, Field, ValidationError
 
 from triage import db, past_fixes, pipeline, runs
 from triage.auth import ROLES, Role, User, check_passcode, current_user, make_token, require
-from triage.models import Mill, Report
+from triage.models import Mill, OtherCost, Report, UsedPart
 
 ROOT = Path(__file__).resolve().parents[2]
 WEB_DIST = ROOT / "web" / "dist"
@@ -68,6 +69,7 @@ def default_services() -> Services:
     db.DB_PATH = data_dir / "mill.sqlite"
     if not db.DB_PATH.exists():
         db.build()
+    db.upgrade()  # a volume's database from an older deploy gets the new columns
     past_fixes.build_store()
     checkpointer, _ = open_memory(data_dir / "memory.sqlite")
     return Services(pipeline.Agents.build(checkpointer=checkpointer), checkpointer)
@@ -98,7 +100,11 @@ class Decision(BaseModel):
 
 
 class CloseoutIn(BaseModel):
+    """The close-out form. parts None = let the agent read the parts from the notes."""
     notes: str = Field(min_length=1, max_length=4000)
+    hours: float | None = Field(None, gt=0, le=1000)
+    parts: list[UsedPart] | None = Field(None, max_length=50)
+    other_costs: list[OtherCost] = Field(default_factory=list, max_length=20)
 
 
 class LoginIn(BaseModel):
@@ -242,6 +248,30 @@ def create_app(setup=default_services) -> FastAPI:
                     ORDER BY w.reported_at DESC""").fetchall()
         return [dict(r) | {"safety_flag": bool(r["safety_flag"])} for r in rows]
 
+    @api.get("/work-orders/{wo_id}")
+    def work_order(wo_id: str):
+        out = work_order_detail(wo_id)
+        if out is None:
+            raise HTTPException(404, f"No work order {wo_id}")
+        if out["plan"] is None and out["report"]:  # saved before plans were stored: read the run
+            try:
+                state, _ = pipeline.get_run(out["report"]["thread_id"], svc().agents)
+                draft = (state.get("drafts") or [None])[-1]
+                if draft:
+                    out["title"] = out["title"] or draft.get("title")
+                    out["plan"] = {k: draft.get(k) for k in ("likely_cause", "steps", "loto_required", "permits", "est_hours")}
+            except Exception:  # the run is gone (demo reset); the order still shows
+                pass
+        return out
+
+    @api.get("/parts")
+    def parts(mill: Mill | None = None):
+        with closing(db.connect()) as conn:
+            rows = conn.execute(
+                """SELECT part_id, description, mill, qty_on_hand, storeroom_location, unit_cost
+                   FROM parts_inventory WHERE ? IS NULL OR mill = ? ORDER BY description""", (mill, mill)).fetchall()
+        return [dict(r) for r in rows]
+
     @api.post("/work-orders/{wo_id}/close")
     def close_work_order(wo_id: str, body: CloseoutIn, user: User = Depends(require("close_work_order"))):
         """Crew notes -> past fix. Runs on the worker (waits for it), so it never
@@ -251,7 +281,8 @@ def create_app(setup=default_services) -> FastAPI:
         def work():
             s = svc()
             s.closeout_agent = s.closeout_agent or build_closeout_agent()
-            return close_out(wo_id, body.notes, s.closeout_agent)
+            return close_out(wo_id, body.notes, s.closeout_agent, parts=body.parts, hours=body.hours,
+                             other_costs=body.other_costs, closed_by=f"{user.name} ({ROLES[user.role]})")
 
         try:
             fix = svc().executor.submit(work).result()
@@ -286,6 +317,56 @@ def create_app(setup=default_services) -> FastAPI:
     app.include_router(api)
     serve_frontend(app, Path(os.environ.get("WEB_DIST", WEB_DIST)))
     return app
+
+
+def work_order_detail(wo_id: str) -> dict | None:
+    """One order with what the crew needs: machine, crew, plan, parts with storeroom
+    and price, the report it came from, and the close-out if done."""
+    with closing(db.connect()) as conn:
+        wo = conn.execute(
+            """SELECT w.*, a.name AS asset_name, a.mill, a.area, a.criticality,
+                      c.trade, c.cmms_queue, c.channel, c.on_call_supervisor
+               FROM work_orders w JOIN assets a USING (asset_id) JOIN crew_map c ON c.crew_id = w.crew_id
+               WHERE w.wo_id = ?""", (wo_id,)).fetchone()
+        if wo is None:
+            return None
+        parts = conn.execute(
+            """SELECT p.part_id, p.qty, i.description, i.storeroom_location, i.qty_on_hand,
+                      COALESCE(p.unit_cost, i.unit_cost) AS unit_cost
+               FROM work_order_parts p JOIN parts_inventory i USING (part_id)
+               WHERE p.wo_id = ? ORDER BY i.description""", (wo_id,)).fetchall()
+        run = conn.execute(
+            "SELECT thread_id, report_id, summary FROM runs WHERE json_extract(summary, '$.wo_id') = ? LIMIT 1",
+            (wo_id,)).fetchone()
+    wo = dict(wo)
+    lines = [dict(p) | {"line_total": round(p["qty"] * p["unit_cost"], 2) if p["unit_cost"] is not None else None}
+             for p in parts]
+    other = json.loads(wo["other_costs"]) if wo["other_costs"] else []
+    parts_total = round(sum(p["line_total"] or 0 for p in lines), 2)
+    other_total = round(sum(c["amount"] for c in other), 2)
+    report = None
+    if run:
+        summary = json.loads(run["summary"])
+        report = {"thread_id": run["thread_id"], "report_id": run["report_id"],
+                  "reporter": summary.get("reporter"), "description": summary.get("description"),
+                  "submitted_at": summary.get("submitted_at")}
+    return {
+        "wo_id": wo["wo_id"], "status": wo["status"], "priority": wo["priority"], "safety_flag": bool(wo["safety_flag"]),
+        "title": wo["title"], "symptom": wo["symptom"], "reported_at": wo["reported_at"],
+        "asset": {"asset_id": wo["asset_id"], "name": wo["asset_name"], "mill": wo["mill"],
+                  "area": wo["area"], "criticality": wo["criticality"]},
+        "crew": {"crew_id": wo["crew_id"], "trade": wo["trade"], "cmms_queue": wo["cmms_queue"],
+                 "channel": wo["channel"], "on_call_supervisor": wo["on_call_supervisor"]},
+        "plan": json.loads(wo["plan"]) if wo["plan"] else None,
+        "report": report,
+        "parts": lines,
+        "other_costs": other,
+        "costs": {"parts": parts_total, "other": other_total, "total": round(parts_total + other_total, 2),
+                  "missing_prices": sum(p["unit_cost"] is None for p in lines)},
+        "closeout": None if wo["status"] != "closed" else {
+            "root_cause": wo["root_cause"], "fix": wo["fix"], "hours": wo["hours"], "notes": wo["closeout_notes"],
+            "closed_by": wo["closed_by"], "closed_at": wo["closed_at"]},
+    }
 
 
 def serve_frontend(app: FastAPI, dist: Path) -> None:

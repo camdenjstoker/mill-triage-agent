@@ -190,3 +190,52 @@ def test_working_run_leaves_the_approval_count(client):
     assert row["status"] == "waiting" and row["waiting_for"] == "supervisor_review" and row["attempt"] == 2
     runs.set_status(tid, "running")  # what the worker does while the agent redrafts
     assert runs.get(tid)["waiting_for"] is None
+
+
+def test_passcode_forgives_spaces_and_quotes(monkeypatch):
+    from fastapi import HTTPException
+    from triage.auth import check_passcode
+
+    for stored in ['mill-2026', ' mill-2026\n', '"mill-2026"', "'mill-2026'"]:
+        monkeypatch.setenv("DEMO_PASSCODE", stored)
+        check_passcode("mill-2026")
+        check_passcode(" mill-2026 ")
+    monkeypatch.setenv("DEMO_PASSCODE", "café")
+    check_passcode("café")  # non-ASCII must not crash
+    with pytest.raises(HTTPException):
+        check_passcode("cafe")
+    with pytest.raises(HTTPException):
+        check_passcode(None)
+
+
+def test_work_order_detail_and_priced_close_out(client):
+    # A new order saved by the pipeline keeps its plan and links back to its report
+    tid = post(client, "/api/reports", FORM).json()["thread_id"]
+    post(client, f"/api/runs/{tid}/engineer", {"pick": 1})
+    post(client, f"/api/runs/{tid}/review", {"type": "reject", "message": "Add the strainer"})  # the stub's script
+    post(client, f"/api/runs/{tid}/review", {"type": "approve"})
+    wo_id = client.get(f"/api/runs/{tid}").json()["wo_id"]
+    wo = client.get(f"/api/work-orders/{wo_id}").json()
+    assert wo["title"] and wo["plan"]["steps"] and wo["report"]["thread_id"] == tid
+    assert wo["crew"]["channel"] == "#sm-millwrights" and wo["closeout"] is None
+
+    assert client.get("/api/work-orders/WO-9999").status_code == 404
+    parts = client.get("/api/parts?mill=sawmill").json()
+    assert parts and all(p["mill"] == "sawmill" and p["unit_cost"] is not None for p in parts)
+
+    # The crew closes WO-1045 with their own parts, a price override and an extra cost
+    client.headers.update(sign_in(client, "crew", "Kim"))
+    client.services.closeout_agent = Stub(CloseoutSummary(
+        symptom="Blower running hot", root_cause="Worn belts", fix="New belt set", parts=[], hours=1))
+    r = client.post("/api/work-orders/WO-1045/close", json={
+        "notes": "Replaced the belt set.", "hours": 2,
+        "parts": [{"part_id": "PP-BLW-BELT", "qty": 1}, {"part_id": "PP-PT-100", "qty": 2, "unit_cost": 100}],
+        "other_costs": [{"description": "Belt tension gauge rental", "amount": 40}]})
+    assert r.status_code == 200, r.text
+    wo = client.get("/api/work-orders/WO-1045").json()
+    assert wo["status"] == "closed" and wo["closeout"]["closed_by"] == "Kim (Maintenance crew)"
+    assert wo["closeout"]["hours"] == 2
+    assert wo["costs"] == {"parts": 410.0, "other": 40.0, "total": 450.0, "missing_prices": 0}
+
+    bad = client.post("/api/work-orders/WO-1044/close", json={"notes": "x", "parts": [{"part_id": "SM-HYD-PMP", "qty": 1}]})
+    assert bad.status_code == 409 and "other mill" in bad.json()["detail"]

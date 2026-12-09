@@ -12,6 +12,7 @@ import base64
 import hashlib
 import hmac
 import json
+import logging
 import os
 import secrets
 import time
@@ -20,6 +21,8 @@ from typing import Literal
 
 from fastapi import Depends, HTTPException
 from fastapi.security import HTTPAuthorizationCredentials, HTTPBearer
+
+log = logging.getLogger("uvicorn.error")
 
 Role = Literal["operator", "crew", "engineer", "supervisor", "admin"]
 
@@ -91,9 +94,24 @@ def read_token(token: str) -> User | None:
         return None
 
 
+def _clean(value: str) -> str:
+    """Forgive what hosting dashboards and phones add: spaces, newlines, wrapping quotes."""
+    value = value.strip()
+    if len(value) >= 2 and value[0] == value[-1] and value[0] in "\"'":
+        value = value[1:-1].strip()
+    return value
+
+
 def check_passcode(passcode: str | None) -> None:
-    expected = os.environ.get("DEMO_PASSCODE")
-    if expected and not (passcode and secrets.compare_digest(passcode, expected)):
+    expected = _clean(os.environ.get("DEMO_PASSCODE", ""))
+    if not expected:
+        return
+    given = _clean(passcode or "")
+    # Compare bytes: compare_digest raises on non-ASCII str.
+    if not secrets.compare_digest(given.encode(), expected.encode()):
+        # Lengths only, never the values: enough to spot a typo vs. a stale variable.
+        log.warning("Sign-in refused: wrong passcode (%d chars given, %d expected)",
+                    len(given), len(expected))
         raise HTTPException(401, "Wrong demo passcode")
 
 
