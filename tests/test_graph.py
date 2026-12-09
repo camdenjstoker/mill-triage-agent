@@ -2,7 +2,8 @@
 agent (with its approval middleware) on a fake model, saved in SQLite.
 
 Engineer path: no past fix -> options -> engineer picks -> draft -> supervisor
-rejects -> redraft -> approve -> saved and routed. The process "restarts"
+rejects -> redraft -> approve -> saved and routed; two rejects in a round go
+back to new options and the engineer. The process "restarts"
 (new graph, new saver on the same file) at both waits for a person.
 """
 
@@ -31,9 +32,10 @@ DRAFT = dict(title="Hydraulic pump whine", problem="Pump whining", likely_cause=
 
 class Stub:
     def __init__(self, out):
-        self.out = out
+        self.out, self.seen = out, []
 
-    def invoke(self, _):
+    def invoke(self, request):
+        self.seen.append(request)
         return {"structured_response": self.out, "messages": []}
 
 
@@ -95,13 +97,43 @@ def test_pauses_survive_a_restart(tmp_path, caplog):
     assert "unregistered type" not in caplog.text
 
 
-def test_second_reject_goes_to_engineer(tmp_path):
+def test_second_reject_goes_back_to_options(tmp_path):
+    """Reject, reject -> 3 new options written with the notes -> engineer -> fresh draft -> approve."""
     cp, _ = open_memory(tmp_path / "memory.sqlite")
-    a = agents(cp, [save_call(1), save_call(2, title="Hydraulic pump whine, redraft")])
-    decisions = iter([{"type": "reject", "message": "no"}, {"type": "reject", "message": "still no"}])
-    res = run_report(REPORT, a, supervisor=lambda run, draft: next(decisions), engineer=lambda run: 0)
-    assert res.outcome == "engineer" and "rejected twice" in res.why
-    assert len(res.drafts) == 2 and res.wo_id is None
+    a = agents(cp, [save_call(1), save_call(2, title="Pump whine, redraft"),
+                    save_call(3, title="Pump whine, new plan"), AIMessage("Saved.")])
+    decisions = iter([{"type": "reject", "message": "Check the relief valve first"},
+                      {"type": "reject", "message": "Still no relief valve check"}, {"type": "approve"}])
+    picks = []
+    res = run_report(REPORT, a, supervisor=lambda run, draft: next(decisions),
+                     engineer=lambda run: picks.append(run.why) or len(picks) - 1)
+    assert res.outcome == "approved" and res.wo_id
+    assert len(picks) == 2 and "rejected the draft twice" in picks[1]  # the engineer was asked again
+    assert [d["round"] for d in res.decisions] == [0, 0, 1]
+    assert [d.title for d in res.drafts] == [DRAFT["title"], "Pump whine, redraft", "Pump whine, new plan"]
+    second_options = a.options.seen[1]["messages"][0]["content"]
+    assert "REJECTED" in second_options and "Still no relief valve check" in second_options
+
+
+def test_rejected_in_every_round_ends_with_engineer(tmp_path, monkeypatch):
+    monkeypatch.setattr(pipeline, "ENGINEER_ROUNDS", 1)
+    cp, _ = open_memory(tmp_path / "memory.sqlite")
+    a = agents(cp, [save_call(n, title=f"Draft {n}") for n in range(1, 5)])
+    res = run_report(REPORT, a, supervisor=lambda run, draft: {"type": "reject", "message": "no"},
+                     engineer=lambda run: 0)
+    assert res.outcome == "engineer" and "engineer writes the plan" in res.why
+    assert len(res.drafts) == 4 and res.wo_id is None
+
+
+def test_agent_that_gives_up_is_told_to_redraft(tmp_path):
+    """The model answers a rejection with text instead of a new draft: code sends the note back."""
+    cp, _ = open_memory(tmp_path / "memory.sqlite")
+    a = agents(cp, [save_call(1), AIMessage("Understood, I will not save it."), save_call(2, title="Redraft")])
+    thread_id, _, waiting = start_report(REPORT, a)
+    _, waiting = resume_report(thread_id, {"pick": 0}, a)
+    state, waiting = resume_report(thread_id, {"type": "reject", "message": "Add the strainer"}, a)
+    assert waiting["type"] == "supervisor_review" and waiting["attempt"] == 2
+    assert waiting["draft"]["title"] == "Redraft"
 
 
 def test_no_supervisor_stops_before_drafting(tmp_path):

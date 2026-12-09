@@ -26,7 +26,8 @@ function stepDetail(step: Step, s: RunState): string {
       return s.outcome === 'engineer' && !s.drafts?.length && s.why?.includes('no match')
         ? s.why : `No past fix matched (${s.search_hits.length} looked at), so an engineer gets 3 options.`
     case 'options':
-      return s.options ? 'Wrote 3 unverified options for an engineer.' : ''
+      if (!s.options) return ''
+      return s.round ? `Round ${s.round + 1}: wrote 3 new options using the supervisor's notes.` : 'Wrote 3 unverified options for an engineer.'
     case 'engineer':
       if (step.state === 'waiting') return 'Waiting for an engineer to pick an option.'
       if (step.state !== 'done') return ''
@@ -35,7 +36,7 @@ function stepDetail(step: Step, s: RunState): string {
       return step.state === 'done' ? 'Crew, parts, stock, source and LOTO checked by code.' : ''
     case 'review': {
       const d = s.decisions ?? []
-      if (step.state === 'waiting') return d.length ? `Rejected ${d.length}x; redraft waiting.` : 'Waiting for the supervisor.'
+      if (step.state === 'waiting') return d.length ? `Rejected ${d.filter((x) => x.type === 'reject').length}x so far; new draft waiting.` : 'Waiting for the supervisor.'
       return d.map((x) => (x.type === 'approve' ? 'Approved' : `Rejected: ${x.message}`)).join(' · ')
     }
   }
@@ -178,7 +179,7 @@ function Review({ run, draft }: { run: RunView; draft: Draft }) {
           <div className="flex flex-wrap items-center gap-2.5">
             <button type="button" className={button.go} disabled={decide.isPending} onClick={() => decide.mutate('approve')}>Approve and send to {draft.crew_id}</button>
             <button type="button" className={button.danger} disabled={decide.isPending || !note.trim()} onClick={() => decide.mutate('reject')}>Reject and redraft</button>
-            <span className="text-[13px] text-muted">{attempt > 1 ? 'Rejecting again sends it to an engineer.' : 'A second reject sends it to an engineer.'}</span>
+            <span className="text-[13px] text-muted">{attempt > 1 ? 'Rejecting again sends it back to an engineer with 3 new options.' : 'The agent redrafts with your note.'}</span>
           </div>
         </div>
       </div>
@@ -192,7 +193,7 @@ function Pick({ run, options }: { run: RunView; options: Option[] }) {
   return (
     <div className="flex flex-col gap-4">
       <Card className="px-5 py-4 text-sm">
-        <div className="font-semibold">No past fix matched, so these are unverified</div>
+        <div className="font-semibold">{run.state.round ? 'The supervisor rejected the draft twice: 3 new options, written with their notes' : 'No past fix matched, so these are unverified'}</div>
         <div className="mt-1 text-muted">Pick the option to draft a work order from, or write your own plan. {run.waiting?.type === 'engineer_pick' ? run.waiting.why : ''}</div>
       </Card>
       <ErrorNote error={pick.error} />

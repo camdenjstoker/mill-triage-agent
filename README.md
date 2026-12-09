@@ -25,11 +25,12 @@ graph TD;
 	engineer -.->|writes own plan| done;
 	draft -.-> review;
 	draft -.->|no valid draft / no parts| done;
-	review -.->|reject once: redraft| review;
-	review -.->|approve / 2nd reject| done;
+	review -.->|reject: redraft with the note| review;
+	review -.->|2nd reject: 3 new options| options;
+	review -.->|approve| done;
 ```
 
-`engineer` and `review` are the interrupts. The draft agent keeps its own thread with `HumanInTheLoopMiddleware`; the review node turns that pause into the graph's interrupt, so code, not the agent, counts rejections.
+`engineer` and `review` are the interrupts. The draft agent keeps its own thread with `HumanInTheLoopMiddleware`; the review node turns that pause into the graph's interrupt, so code, not the agent, decides what a rejection does: the 1st in a round always gets a redraft with the supervisor's note (if the agent stops without one, code sends the note back as an instruction); the 2nd sends the run back to 3 new options, written with every note so far, for the engineer to pick from, and a fresh draft goes to the supervisor. After 2 trips back, a 2nd reject ends the run with the engineer.
 
 ## How it works
 
@@ -40,7 +41,7 @@ graph TD;
 5. **Good match?** (code): match → *Draft work order*. No match → *Propose 3 options* (marked unverified) → engineer review.
 6. **Draft work order** (LLM + `work_order_writer`, `safety_hazards`, `check_parts_inventory`).
 7. **Validate draft** (code): Pydantic schema, crew and parts at the right mill, parts in stock; the agent gets the errors and retries, up to 3 tries. The approval pause only fires for a draft that passes, so a broken draft never reaches the supervisor. A part with no stock sends the draft to a planner instead of letting the model drop the part.
-8. **Supervisor approves** (human in the loop). A rejection sends the reason back to Draft; a 2nd rejection goes to an engineer.
+8. **Supervisor approves** (human in the loop). A rejection sends the reason back to Draft for a redraft; a 2nd rejection goes back to 3 new options and the engineer, then to a fresh draft.
 9. **Route to crew** (code, crew map) → CMMS queue + company channel. The crew follows the kind of work, not the asset's default crew (a hot motor on a millwright asset goes to electrical), so the LLM picks `crew_id` in the draft and code checks that the crew is in the asset's mill.
 10. **Close-out**: the crew logs what worked, an LLM summarizes it, and it becomes a new past fix.
 

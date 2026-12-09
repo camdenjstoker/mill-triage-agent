@@ -83,7 +83,8 @@ export interface RunState {
   options?: { options: Option[] } | null
   engineer_pick?: number | null
   drafts?: Draft[]
-  decisions?: { type: 'approve' | 'reject'; message?: string }[]
+  decisions?: { type: 'approve' | 'reject'; message?: string; round?: number }[]
+  round?: number
   wo_id?: string | null
   route?: { wo_id: string; crew_id: string; cmms_queue: string; channel: string; message: string } | null
 }

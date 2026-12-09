@@ -141,22 +141,27 @@ STEPS = [  # (key, label, who does it)
 def steps(state: dict, waiting: dict | None, status: str) -> list[dict]:
     """The run's path through the graph, each step done, waiting, running or not reached."""
     s = state
+    rnd = s.get("round", 0)
+    this_round = [d for d in s.get("decisions") or [] if d.get("round", 0) == rnd]
+    busy = status in ("queued", "running")
     reached = {
         "intake": "report" in s,
         "classify": bool(s.get("triage")),
         "gate": bool(s.get("gate")),
         "search": "search_hits" in s,
         "options": bool(s.get("options")),
-        "engineer": "engineer_pick" in s,
-        "draft": bool(s.get("drafts") or s.get("pending_draft") or s.get("outcome") in
+        # a pick, or "write my own plan" once the run has stopped there
+        "engineer": bool(s.get("options")) and (s.get("engineer_pick") is not None
+                                                or ("engineer_pick" in s and not busy)),
+        "draft": bool(this_round or s.get("pending_draft") or s.get("outcome") in
                       ("approved", "rejected", "waiting_parts", "draft_failed")),
-        "review": bool(s.get("decisions")) and not s.get("pending_draft"),
+        "review": bool(this_round) and not s.get("pending_draft") and not s.get("back_to_options"),
     }
     if waiting:
         reached["engineer" if waiting["type"] == "engineer_pick" else "review"] = "waiting"
     out, stopped = [], False
     for key, label, who in STEPS:
-        if key in ("options", "engineer") and s.get("match_wo_id"):
+        if key in ("options", "engineer") and s.get("match_wo_id") and not rnd:
             continue  # matched a past fix: the engineer path is not taken
         if key in ("search", "options", "engineer", "draft", "review") and s.get("outcome") in ("paged", "duplicate", "not_found"):
             continue

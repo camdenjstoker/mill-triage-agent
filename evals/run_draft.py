@@ -4,11 +4,13 @@ on every golden report, with the model in AGENT_MODEL.
     uv run python evals/run_draft.py
 
 Done when: nothing saves without approval, a rejected draft comes back
-changed, and every report reaches the right crew.
+changed, a twice-rejected draft goes back to new options and the engineer,
+and every report reaches the right crew.
 
 The stand-in supervisor approves, except: REJECT_ONCE reports are rejected
-once with a reason, and REJECT_TWICE is rejected twice (it must go to an
-engineer and save nothing). The stand-in engineer picks option 1.
+once with a reason, and REJECT_TWICE is rejected twice (it must go back to
+3 new options and the engineer, then be approved in round 1). The stand-in
+engineer picks option 1.
 """
 
 import csv
@@ -40,7 +42,7 @@ def supervisor(run, draft):
     rid, rejects = run.intake.report.report_id, sum(d["type"] == "reject" for d in run.decisions)
     if rid in REJECT_ONCE and rejects == 0:
         return {"type": "reject", "message": REJECT_ONCE[rid]}
-    if rid in REJECT_TWICE:
+    if rid in REJECT_TWICE and rejects < 2:
         return {"type": "reject", "message": REJECT_TWICE[rid]}
     return {"type": "approve"}
 
@@ -93,7 +95,8 @@ def main():
         n["fix_tries"] += sum(isinstance(m, ToolMessage) and str(m.content).startswith("NOT SAVED. Fix")
                               for m in res.messages.get("draft", []))
         if r["report_id"] in REJECT_TWICE:
-            twice[r["report_id"]] = res.outcome
+            rnd = res.decisions[-1].get("round", 0) if res.decisions else 0
+            twice[r["report_id"]] = f"{res.outcome} in round {rnd}"
 
         line = f"{r['report_id']}  {res.outcome:13}"
         if exp_crew not in ("n/a",) and exp_sev != "P1":
@@ -117,7 +120,7 @@ def main():
     print(f"Saved without approval:    {len(unapproved)}   (target 0)  {sorted(unapproved) or ''}")
     print(f"Rows saved / approvals:    {saved_total} / {n['outcomes'].get('approved', 0)}")
     print(f"Rejected drafts changed:   {n['changed']}/{n['rejected']}   (target all)")
-    print(f"Twice rejected -> engineer: {', '.join(f'{k}: {v}' for k, v in twice.items())}")
+    print(f"Twice rejected -> options: {', '.join(f'{k}: {v}' for k, v in twice.items())}")
     print(f"Right crew:                {n['crew_ok']}/{n['crew_n']}   (target all routed reports)")
     print(f"Validation fixes needed:   {n['fix_tries']}")
     print(f"Severity matches:          {n['sev']}/{len(rows)},  P1 paged {n['p1_paged']}/{n['p1']}, false pages {n['false_pages']}")

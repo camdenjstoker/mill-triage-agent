@@ -168,8 +168,13 @@ def build_options_agent(model=None, safety: bool = False):
     )
 
 
+def rejected_part(rejected: list[dict]) -> str:
+    return ("A supervisor REJECTED these drafts. Do what their notes ask; do not propose the same plan again:\n"
+            + json.dumps(rejected, indent=1))
+
+
 def options_message(report: Report, asset: dict, triage: Triage, history: list[dict],
-                    near_misses: list[dict], controls: list[str]) -> str:
+                    near_misses: list[dict], controls: list[str], rejected: list[dict] | None = None) -> str:
     """Only what the options step needs: report, asset, triage, history, close-but-wrong fixes."""
     parts = [
         classify_message(report, asset),
@@ -180,6 +185,8 @@ def options_message(report: Report, asset: dict, triage: Triage, history: list[d
     parts.append("Asset history (newest first):\n" + json.dumps(history, indent=1))
     if near_misses:
         parts.append("Closest past fixes, judged NOT a match for this problem:\n" + json.dumps(near_misses, indent=1))
+    if rejected:
+        parts.append(rejected_part(rejected))
     return "\n\n".join(parts)
 
 
@@ -235,7 +242,7 @@ def build_draft_agent(model=None, checkpointer=None, safety: bool = False):
 
 
 def draft_message(report: Report, asset: dict, triage: Triage, crews: list[dict], basis: str,
-                  history: list[dict], controls: list[str]) -> str:
+                  history: list[dict], controls: list[str], rejected: list[dict] | None = None) -> str:
     """What the draft step needs: the report, the fix to follow, crews, history, controls."""
     parts = [
         classify_message(report, asset),
@@ -247,4 +254,6 @@ def draft_message(report: Report, asset: dict, triage: Triage, crews: list[dict]
     ]
     if controls:
         parts.insert(3, "Required safety controls (put these first in the steps):\n" + "\n".join(f"- {c}" for c in controls))
+    if rejected:
+        parts.append(rejected_part(rejected))
     return "\n\n".join(parts)

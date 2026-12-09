@@ -263,8 +263,9 @@ def create_app(setup=default_services) -> FastAPI:
         and delete every run's saved threads."""
         def work():
             for thread_id in runs.thread_ids():
-                for t in (thread_id, f"{thread_id}:draft"):
-                    svc().checkpointer.delete_thread(t)
+                svc().checkpointer.delete_thread(thread_id)
+                for rnd in range(pipeline.ENGINEER_ROUNDS + 1):
+                    svc().checkpointer.delete_thread(pipeline.draft_thread(thread_id, rnd))
             db.build()
             past_fixes.build_store()
         svc().executor.submit(work).result()
