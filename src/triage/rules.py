@@ -214,11 +214,13 @@ def validate_draft(draft, ctx) -> tuple[list[str], list[str]]:
 def draft_ready_for_supervisor(request) -> bool:
     """HumanInTheLoopMiddleware `when`: pause only for a draft that passes validation.
 
-    A broken or parts-short draft skips the pause; save_work_order then returns
-    the problems instead of saving, so a broken draft never reaches the supervisor.
+    A broken draft skips the pause; save_work_order then returns the errors
+    instead of saving, so a broken draft never reaches the supervisor. A draft
+    that is only short on stock does pause: the supervisor sees the short
+    parts, and approving saves it and tells a planner to order them.
     """
-    errors, short = validate_draft(request.tool_call["args"].get("draft", {}), request.runtime.context)
-    return not errors and not short
+    errors, _ = validate_draft(request.tool_call["args"].get("draft", {}), request.runtime.context)
+    return not errors
 
 
 def save_approved(draft: WorkOrderDraft, ctx) -> str:

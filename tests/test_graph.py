@@ -148,3 +148,26 @@ def test_graph_draws():
     mermaid = pipeline.build_graph(a).get_graph().draw_mermaid()
     for node in ("intake", "classify", "gate", "search", "options", "engineer", "draft", "review"):
         assert node in mermaid
+
+
+def test_out_of_stock_still_goes_to_the_supervisor(tmp_path):
+    """A short part does not skip review: the supervisor sees it flagged, approves, and it saves."""
+    cp, _ = open_memory(tmp_path / "memory.sqlite")
+    a = agents(cp, [save_call(1, parts=[{"part_id": "SM-HYD-PMP", "qty": 1}]), AIMessage("Saved.")])
+    thread_id, _, _ = start_report(REPORT, a)
+    _, waiting = resume_report(thread_id, {"pick": 0}, a)
+    assert waiting["type"] == "supervisor_review" and "SM-HYD-PMP" in waiting["short_parts"][0]
+    state, waiting = resume_report(thread_id, {"type": "approve"}, a)
+    assert waiting is None and state["outcome"] == "approved" and state["wo_id"]
+    assert "parts to order: SM-HYD-PMP" in state["why"]
+
+
+def test_reject_never_closes_the_run(tmp_path):
+    """The agent gives up even after being told to redraft: the engineer gets new options, not a closed run."""
+    cp, _ = open_memory(tmp_path / "memory.sqlite")
+    a = agents(cp, [save_call(1), AIMessage("Please send me part numbers."), AIMessage("I need part numbers first.")])
+    thread_id, _, _ = start_report(REPORT, a)
+    resume_report(thread_id, {"pick": 0}, a)
+    state, waiting = resume_report(thread_id, {"type": "reject", "message": "Add the parts needed"}, a)
+    assert waiting["type"] == "engineer_pick" and state["round"] == 1
+    assert "could not make a new draft" in state["why"] and state["outcome"] != "rejected"

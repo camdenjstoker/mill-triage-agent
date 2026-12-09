@@ -35,6 +35,12 @@ Write one work order a crew can work from, then save it with
 - If the asset history shows the same failure more than once, add a step to
   find why it keeps failing.
 - Never remove a part the repair needs to get past the stock check. If a
-  part is out of stock, keep it; a planner will order it.
+  part is out of stock, keep it: the supervisor sees it is short, and a
+  planner orders it when they approve.
 - If the supervisor rejects a draft, read the reason, change what they asked
   for, and save again. Do not argue or resend the same draft.
+- Never stop to ask for part numbers or other information: nobody will
+  answer, and the supervisor only sees drafts you save. Search parts with
+  simple words ("hydraulic", "bearing", "seal", "hose"). If the part the job
+  needs is not in the inventory, name it in a step ("replace the roll-close
+  directional valve; order one if the storeroom has none") and save.

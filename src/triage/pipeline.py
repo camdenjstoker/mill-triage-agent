@@ -13,10 +13,13 @@ interrupts, so a run can pause, be saved by the checkpointer, and resume later
       approve -> saved, routed to the crew
       reject  -> the draft agent always redrafts with the supervisor's note,
                  then the supervisor reviews again
-      2nd reject in a round -> back to options: 3 new options written with
-                 the supervisor's notes -> engineer picks -> fresh draft ->
-                 review (a new round). After ENGINEER_ROUNDS trips back, a
-                 2nd reject ends the run with the engineer.
+      2nd reject in a round, or no new draft after a reject -> back to
+                 options: 3 new options written with the supervisor's notes
+                 -> engineer picks -> fresh draft -> review (a new round).
+                 After ENGINEER_ROUNDS trips back, the run ends with the
+                 engineer. A reject never closes a run on its own.
+      out-of-stock parts still go to the supervisor, flagged; approving
+                 saves the order and a planner orders the parts.
 
 The draft agent keeps its own thread ("<run thread>:draft") with its
 HumanInTheLoopMiddleware pause; the review node turns that pause into the
@@ -113,6 +116,7 @@ class TriageState(TypedDict, total=False):
     basis: str                     # what the draft follows: a past fix or the engineer's option
     source_wo_id: str | None
     pending_draft: dict | None     # WorkOrderDraft waiting for the supervisor
+    short_parts: list[str]         # the pending draft's out-of-stock parts, for the supervisor
     drafts: Annotated[list[dict], operator.add]     # every draft the supervisor saw
     decisions: Annotated[list[dict], operator.add]  # one per draft, with the round it was in
     round: int                     # 0, then +1 each time a twice-rejected draft goes back to options
@@ -321,7 +325,7 @@ def draft_node(s: TriageState, agents, config: RunnableConfig) -> dict:
     msg = draft_message(report, s["asset"], triage, crews, s["basis"], asset_history(report.asset_id),
                         s.get("safety_controls", []), rejections(s, before_round=s.get("round", 0)))
     result = agent.invoke({"messages": [{"role": "user", "content": msg}]}, cfg, context=ctx)
-    return after_draft(s, result, agent, cfg, s.get("decisions", []), s.get("drafts", []))
+    return after_draft(s, result, agent, cfg, s.get("decisions", []), s.get("drafts", []), ctx)
 
 
 def review_node(s: TriageState, agents, config: RunnableConfig) -> dict:
@@ -333,7 +337,8 @@ def review_node(s: TriageState, agents, config: RunnableConfig) -> dict:
     rnd = s.get("round", 0)
     attempt = sum(d.get("round", 0) == rnd for d in s.get("decisions", [])) + 1
     answer = interrupt({"type": "supervisor_review", "report_id": s["report"]["report_id"],
-                        "attempt": attempt, "round": rnd, "draft": s["pending_draft"]})
+                        "attempt": attempt, "round": rnd, "draft": s["pending_draft"],
+                        "short_parts": s.get("short_parts", [])})
     decision = {"type": answer["type"], "message": answer.get("message")} if answer["type"] == "reject" \
         else {"type": answer["type"]}
     agent, ctx, cfg = draft_setup(s, agents, config)
@@ -342,47 +347,56 @@ def review_node(s: TriageState, agents, config: RunnableConfig) -> dict:
     up = {"drafts": [s["pending_draft"]], "decisions": [decision | {"round": rnd}], "pending_draft": None}
     note = decision.get("message") or ""
     if decision["type"] == "reject" and attempt >= 2:
-        msgs = {"agent_messages": {"draft": agent.get_state(cfg).values.get("messages", [])}}
-        if rnd >= ENGINEER_ROUNDS:
-            return up | msgs | {"outcome": "engineer",
-                                "why": f"Rejected twice again ({note}); the engineer writes the plan."}
-        return up | msgs | {"outcome": "engineer", "round": rnd + 1, "back_to_options": True,
-                            "options": None, "engineer_pick": None,
-                            "why": f"Supervisor rejected the draft twice ({note}), so an engineer "
-                                   "gets 3 new options that take the notes into account."}
+        return up | back_to_engineer(s, agent, cfg, f"Supervisor rejected the draft twice ({note})")
     result = agent.invoke(Command(resume={"decisions": [decision]}), cfg, context=ctx)
     if decision["type"] == "reject" and "__interrupt__" not in result and not ended(result):
         # The agent stopped without a new draft: send it the note as an instruction to redraft
         result = agent.invoke({"messages": [{"role": "user", "content": REDRAFT.format(note=note)}]},
                               cfg, context=ctx)
-    return up | after_draft(s, result, agent, cfg, decisions, drafts)
+        if "__interrupt__" not in result and not ended(result):
+            # Still no draft for the supervisor: a person takes it from here, never a silent close
+            return up | back_to_engineer(s, agent, cfg, f"The agent could not make a new draft after the "
+                                                        f"supervisor's note ({note})")
+    return up | after_draft(s, result, agent, cfg, decisions, drafts, ctx)
+
+
+def back_to_engineer(s, agent, cfg, reason: str) -> dict:
+    """A new round: 3 new options with the supervisor's notes, for the engineer.
+    After ENGINEER_ROUNDS trips back, the run ends with the engineer instead."""
+    rnd = s.get("round", 0)
+    msgs = {"agent_messages": {"draft": agent.get_state(cfg).values.get("messages", [])}, "short_parts": []}
+    if rnd >= ENGINEER_ROUNDS:
+        return msgs | {"outcome": "engineer", "why": f"{reason}; the engineer writes the plan."}
+    return msgs | {"outcome": "engineer", "round": rnd + 1, "back_to_options": True,
+                   "options": None, "engineer_pick": None,
+                   "why": f"{reason}, so an engineer gets 3 new options that take the notes into account."}
 
 
 def ended(result) -> bool:
-    """The draft was saved or is waiting on parts: nothing left to redraft."""
-    out = [str(m.content) for m in result["messages"] if isinstance(m, ToolMessage)]
-    return any(c.startswith("Saved as ") or "WAITING ON PARTS" in c for c in out)
+    """The draft was saved: nothing left to redraft."""
+    return any(str(m.content).startswith("Saved as ") for m in result["messages"] if isinstance(m, ToolMessage))
 
 
-def after_draft(s, result, agent, cfg, decisions: list[dict], drafts: list[dict]) -> dict:
-    """Paused for review -> pending_draft. Otherwise the run's end: saved, short of
-    parts, closed by the supervisor, or no valid draft."""
+def after_draft(s, result, agent, cfg, decisions: list[dict], drafts: list[dict], ctx) -> dict:
+    """Paused for review -> pending_draft (and its short parts). Otherwise the
+    run's end: saved and routed, or no valid draft."""
+    from triage.rules import validate_draft
+
     if "__interrupt__" in result:
         request = result["__interrupt__"][0].value["action_requests"][0]
-        return {"pending_draft": dump(WorkOrderDraft.model_validate(request["args"]["draft"]))}
+        draft = WorkOrderDraft.model_validate(request["args"]["draft"])
+        return {"pending_draft": dump(draft), "short_parts": validate_draft(draft, ctx)[1]}
     msgs = agent.get_state(cfg).values.get("messages", [])
-    up = {"pending_draft": None, "agent_messages": {"draft": msgs}}
+    up = {"pending_draft": None, "short_parts": [], "agent_messages": {"draft": msgs}}
     tool_out = [str(m.content) for m in result["messages"] if isinstance(m, ToolMessage)]
     saved = [c for c in tool_out if c.startswith("Saved as ")]
     if saved:
         wo_id = saved[-1].split()[2]
         route = route_and_notify(wo_id, WorkOrderDraft.model_validate(drafts[-1]), report_of(s))
-        return up | {"outcome": "approved", "why": f"approved as {wo_id}", "wo_id": wo_id, "route": route}
-    if any("WAITING ON PARTS" in c for c in tool_out):
-        return up | {"outcome": "waiting_parts", "why": "a part is out of stock; sent to a planner"}
-    if decisions and decisions[-1]["type"] == "reject":
-        # The agent took the rejection as final (e.g. "not now") and did not redraft
-        return up | {"outcome": "rejected", "why": f"closed by supervisor: {decisions[-1].get('message', '')}"}
+        why = f"approved as {wo_id}"
+        if "PARTS TO ORDER: " in saved[-1]:
+            why += "; parts to order: " + saved[-1].split("PARTS TO ORDER: ", 1)[1].split(". A planner")[0]
+        return up | {"outcome": "approved", "why": why, "wo_id": wo_id, "route": route}
     return up | {"outcome": "draft_failed", "why": "no valid draft after 3 tries; sent to a person"}
 
 

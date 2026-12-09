@@ -63,7 +63,8 @@ def test_supervisor_only_sees_valid_drafts():
     request = lambda args: SimpleNamespace(tool_call={"args": {"draft": args}}, runtime=SimpleNamespace(context=CTX))
     assert draft_ready_for_supervisor(request(GOOD))
     assert not draft_ready_for_supervisor(request(GOOD | {"crew_id": "SM-MW"}))
-    assert not draft_ready_for_supervisor(request(GOOD | {"parts": [{"part_id": "PP-WSH-SEAL", "qty": 1}]}))
+    # Short on stock is not an error: the supervisor sees it, flagged, and a planner orders on approval
+    assert draft_ready_for_supervisor(request(GOOD | {"parts": [{"part_id": "PP-WSH-SEAL", "qty": 1}]}))
 
 
 def test_save_inserts_an_approved_order_with_parts():

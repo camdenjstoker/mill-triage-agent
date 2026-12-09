@@ -200,10 +200,9 @@ def save_work_order(draft: WorkOrderDraft, runtime: ToolRuntime[DraftContext]) -
     errors, short = validate_draft(draft, ctx)
     if errors:
         return "NOT SAVED. Fix these and call save_work_order again:\n- " + "\n- ".join(errors)
+    wo_id = save_approved(draft, ctx)  # only reached after the supervisor approves
     if short:
-        return ("NOT SAVED: WAITING ON PARTS. " + "; ".join(short) +
-                ". Do not change the draft; a planner will order the parts.")
-    wo_id = save_approved(draft, ctx)
+        return f"Saved as {wo_id} (approved). PARTS TO ORDER: " + "; ".join(short) + ". A planner will order them."
     return f"Saved as {wo_id} (approved)."
 
 

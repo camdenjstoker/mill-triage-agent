@@ -51,7 +51,7 @@ export interface Option { title: string; steps: string[]; why: string }
 
 export type Waiting =
   | { type: 'engineer_pick'; report_id: string; why: string; options: { options: Option[] } }
-  | { type: 'supervisor_review'; report_id: string; attempt: number; draft: Draft }
+  | { type: 'supervisor_review'; report_id: string; attempt: number; draft: Draft; short_parts?: string[] }
 
 export interface Step {
   key: string

@@ -163,6 +163,7 @@ function Review({ run, draft }: { run: RunView; draft: Draft }) {
     onSuccess: done,
   })
   const attempt = run.waiting?.type === 'supervisor_review' ? run.waiting.attempt : 1
+  const short = run.waiting?.type === 'supervisor_review' ? run.waiting.short_parts ?? [] : []
   return (
     <Card className="overflow-hidden">
       <div className="flex flex-wrap justify-between gap-2 border-b border-line bg-canvas px-5 py-3.5 text-[13px] text-muted">
@@ -171,6 +172,12 @@ function Review({ run, draft }: { run: RunView; draft: Draft }) {
       </div>
       <div className="flex flex-col gap-5 p-5">
         <DraftBody draft={draft} controls={run.state.safety_controls ?? []} />
+        {short.length > 0 && (
+          <div role="note" className="rounded-md border border-attention-line bg-attention-bg px-4 py-3 text-sm text-attention">
+            <div className="font-semibold">Out of stock: {short.join(' · ')}</div>
+            <div>Approving saves the work order and tells a planner to order these parts.</div>
+          </div>
+        )}
         <div className="flex flex-col gap-2.5 border-t border-line pt-5">
           <label htmlFor="note" className="text-[13px] font-semibold">Note for the agent if you reject</label>
           <textarea id="note" rows={2} className={cx(input, 'resize-y')} value={note} onChange={(e) => setNote(e.target.value)}
@@ -221,6 +228,9 @@ function Outcome({ run }: { run: RunView }) {
         <div className="text-base"><RunStatus run={run} /></div>
         {s.page && <pre className="m-0 mt-3 rounded-md bg-danger-bg p-3 font-mono text-xs whitespace-pre-wrap text-danger">{s.page}</pre>}
         {s.route && <div className="mt-3 text-muted">Posted to <span className="font-mono text-fg">{s.route.cmms_queue}</span> and <span className="font-mono text-fg">{s.route.channel}</span>.</div>}
+        {s.route && s.why?.includes('parts to order: ') && (
+          <div className="mt-2 font-semibold text-attention">Parts for a planner to order: {s.why.split('parts to order: ')[1]}</div>
+        )}
         {run.why && !s.page && !s.route && <div className="mt-2 text-muted">{run.why}</div>}
       </Card>
       {last && <Card className="p-5"><DraftBody draft={last} controls={s.safety_controls ?? []} /></Card>}
