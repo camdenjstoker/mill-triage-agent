@@ -1,16 +1,36 @@
 import { useState } from 'react'
-import { Link, useSearchParams } from 'react-router'
+import { Link, useNavigate, useSearchParams } from 'react-router'
 import type { Mill, RunRow } from '../api'
 import { MILLS, isBusy } from '../api'
 import { useRuns } from '../Layout'
-import { Card, ErrorNote, RunStatus, SafetyBadge, SeverityBadge, Spinner, Stat, age, cx } from '../ui'
+import { Card, ErrorNote, RunStatus, SafetyBadge, SeverityBadge, Spinner, Stat, age, button, cx } from '../ui'
 
 const FILTERS = {
   all: 'All reports',
   approvals: 'Waiting for approval',
   engineer: 'Waiting for engineer',
+  paged: 'Paged (P1)',
+  routed: 'Routed to a crew',
 } as const
 type Filter = keyof typeof FILTERS
+
+const MATCH: Record<Filter, (r: RunRow) => boolean> = {
+  all: () => true,
+  approvals: (r) => r.waiting_for === 'supervisor_review',
+  engineer: (r) => r.waiting_for === 'engineer_pick',
+  paged: (r) => r.outcome === 'paged',
+  routed: (r) => r.outcome === 'approved',
+}
+
+const BLURB: Record<Filter, string> = {
+  all: 'Every report the agent has handled. Items that need a person are on top.',
+  approvals: 'Drafts that passed validation, including redrafts after a reject. Open one to approve or reject it.',
+  engineer: 'No past fix matched, or the supervisor rejected a draft twice. Open one to pick an option.',
+  paged: 'Emergencies: the on-call supervisor was paged and the agent stopped.',
+  routed: 'Approved work orders, sent to the crew.',
+}
+
+const runLink = (r: RunRow) => `/runs/${encodeURIComponent(r.thread_id)}`
 
 // People's work first, then the agent's, then finished runs; newest first within each.
 function rank(r: RunRow) {
@@ -22,6 +42,7 @@ function rank(r: RunRow) {
 
 export default function Queue() {
   const runs = useRuns()
+  const navigate = useNavigate()
   const [params, setParams] = useSearchParams()
   const filter = (params.get('filter') as Filter) in FILTERS ? (params.get('filter') as Filter) : 'all'
   const [mill, setMill] = useState<Mill | ''>('')
@@ -29,9 +50,7 @@ export default function Queue() {
   const all = runs.data ?? []
   const shown = all
     .filter((r) => !mill || r.mill === mill)
-    .filter((r) => filter === 'all'
-      || (filter === 'approvals' && r.waiting_for === 'supervisor_review')
-      || (filter === 'engineer' && r.waiting_for === 'engineer_pick'))
+    .filter(MATCH[filter])
     .sort((a, b) => rank(a) - rank(b) || b.created_at.localeCompare(a.created_at))
 
   const count = (f: (r: RunRow) => boolean) => all.filter(f).length
@@ -41,7 +60,7 @@ export default function Queue() {
       <header className="flex flex-wrap items-end justify-between gap-3">
         <div>
           <h1 className="m-0 text-2xl font-semibold">{filter === 'all' ? 'Work queue' : FILTERS[filter]}</h1>
-          <p className="mt-1 mb-0 text-sm text-muted">Every report the agent has handled. Items that need a person are on top.</p>
+          <p className="mt-1 mb-0 text-sm text-muted">{BLURB[filter]}</p>
         </div>
         <div role="group" aria-label="Mill" className="flex overflow-hidden rounded-md border border-line bg-surface text-[13px]">
           {([['', 'Both mills'], ['pulp_paper', MILLS.pulp_paper], ['sawmill', MILLS.sawmill]] as const).map(([value, label], i) => (
@@ -59,14 +78,21 @@ export default function Queue() {
       </header>
 
       <div className="grid grid-cols-2 gap-3 lg:grid-cols-4">
-        <Stat label="Paged (P1)" value={count((r) => r.outcome === 'paged')} note="On-call supervisor notified" tone="text-danger" />
-        <Stat label="Waiting for approval" value={count((r) => r.waiting_for === 'supervisor_review')} note="Drafts passed validation" tone="text-warn" />
-        <Stat label="Waiting for engineer" value={count((r) => r.waiting_for === 'engineer_pick')} note="No past fix: 3 options each" tone="text-accent-strong" />
-        <Stat label="Routed to a crew" value={count((r) => r.outcome === 'approved')} note={`Plus ${count((r) => r.outcome === 'duplicate')} duplicate(s) linked`} tone="text-success" />
+        <Stat label="Paged (P1)" value={count(MATCH.paged)} note="On-call supervisor notified" tone="text-danger"
+          to={filter === 'paged' ? '/' : '/?filter=paged'} active={filter === 'paged'} />
+        <Stat label="Waiting for approval" value={count(MATCH.approvals)} note="Drafts and redrafts to review" tone="text-warn"
+          to={filter === 'approvals' ? '/' : '/?filter=approvals'} active={filter === 'approvals'} />
+        <Stat label="Waiting for engineer" value={count(MATCH.engineer)} note="3 options to pick from" tone="text-accent-strong"
+          to={filter === 'engineer' ? '/' : '/?filter=engineer'} active={filter === 'engineer'} />
+        <Stat label="Routed to a crew" value={count(MATCH.routed)} note={`Plus ${count((r) => r.outcome === 'duplicate')} duplicate(s) linked`} tone="text-success"
+          to={filter === 'routed' ? '/' : '/?filter=routed'} active={filter === 'routed'} />
       </div>
 
       {filter !== 'all' && (
-        <div className="text-sm"><button type="button" className="text-accent hover:underline" onClick={() => setParams({})}>Show all reports</button></div>
+        <div className="flex items-center gap-3 text-sm">
+          <span className="text-muted">Showing {shown.length} of {all.length} reports</span>
+          <button type="button" className="text-accent hover:underline" onClick={() => setParams({})}>Show all reports</button>
+        </div>
       )}
 
       <ErrorNote error={runs.error} />
@@ -75,18 +101,18 @@ export default function Queue() {
         <table className="w-full min-w-[900px] border-collapse text-sm">
           <thead>
             <tr className="bg-canvas text-left text-xs font-semibold text-muted">
-              {['Report', 'Severity', 'Machine', 'What the reporter said', 'Status', 'Age'].map((h) => (
-                <th key={h} className="border-b border-line-muted px-3.5 py-3">{h}</th>
+              {['Report', 'Severity', 'Machine', 'What the reporter said', 'Status', 'Age', ''].map((h, i) => (
+                <th key={i} className="border-b border-line-muted px-3.5 py-3">{h || <span className="sr-only">Open</span>}</th>
               ))}
             </tr>
           </thead>
           <tbody>
             {runs.isPending && (
-              <tr><td colSpan={6} className="px-3.5 py-10 text-center text-muted"><Spinner className="mr-2 inline" />Loading</td></tr>
+              <tr><td colSpan={7} className="px-3.5 py-10 text-center text-muted"><Spinner className="mr-2 inline" />Loading</td></tr>
             )}
             {!runs.isPending && shown.length === 0 && (
               <tr>
-                <td colSpan={6} className="px-3.5 py-12 text-center">
+                <td colSpan={7} className="px-3.5 py-12 text-center">
                   <div className="font-semibold">{all.length ? 'Nothing here right now' : 'No reports yet'}</div>
                   <div className="mt-1 text-muted">
                     {all.length ? 'Try another filter.' : <>Start with a <Link to="/new" className="text-accent">new report</Link>, the way an operator would.</>}
@@ -95,9 +121,13 @@ export default function Queue() {
               </tr>
             )}
             {shown.map((r) => (
-              <tr key={r.thread_id} className={cx('align-top', r.outcome === 'paged' && 'bg-paged-bg')}>
+              <tr
+                key={r.thread_id}
+                onClick={(e) => { if (!(e.target as HTMLElement).closest('a, button')) navigate(runLink(r)) }}
+                className={cx('cursor-pointer align-top hover:bg-subtle/60', r.outcome === 'paged' && 'bg-paged-bg')}
+              >
                 <td className="border-b border-line-muted px-3.5 py-3">
-                  <Link to={`/runs/${encodeURIComponent(r.thread_id)}`} className="font-mono text-accent hover:underline">{r.report_id}</Link>
+                  <Link to={runLink(r)} className="font-mono whitespace-nowrap text-accent hover:underline">{r.report_id}</Link>
                 </td>
                 <td className="border-b border-line-muted px-3.5 py-3">
                   <span className="inline-flex flex-wrap gap-1"><SeverityBadge severity={r.severity} />{r.safety && <SafetyBadge />}</span>
@@ -109,6 +139,10 @@ export default function Queue() {
                 <td className="w-[34%] border-b border-line-muted px-3.5 py-3">{r.description}</td>
                 <td className="border-b border-line-muted px-3.5 py-3"><RunStatus run={r} /></td>
                 <td className="border-b border-line-muted px-3.5 py-3 text-muted">{age(r.created_at)}</td>
+                <td className="border-b border-line-muted px-3.5 py-3 text-right">
+                  <Link to={runLink(r)} aria-label={`Open report ${r.report_id}`}
+                    className={cx(button.plain, 'h-8 px-3 text-[13px] no-underline')}>Open</Link>
+                </td>
               </tr>
             ))}
           </tbody>

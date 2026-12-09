@@ -54,8 +54,11 @@ def create(thread_id: str, form: dict) -> None:
 
 
 def set_status(thread_id: str, status: str, error: str | None = None) -> None:
+    """Queued, running or error: no longer waiting for a person, so the queue's
+    "waiting for approval" count drops while the agent works and comes back
+    when update() records the next pause."""
     with closing(db.connect()) as conn, conn:
-        conn.execute("UPDATE runs SET status = ?, error = ?, updated_at = ? WHERE thread_id = ?",
+        conn.execute("UPDATE runs SET status = ?, error = ?, waiting_for = NULL, updated_at = ? WHERE thread_id = ?",
                      (status, error, now(), thread_id))
 
 

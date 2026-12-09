@@ -39,13 +39,28 @@ export function Card({ children, className }: { children: ReactNode; className?:
   return <div className={cx('rounded-lg border border-line bg-surface', className)}>{children}</div>
 }
 
-export function Stat({ label, value, note, tone }: { label: string; value: ReactNode; note: string; tone: string }) {
-  return (
-    <Card className="p-4">
-      <div className="text-xs font-medium text-muted">{label}</div>
+export function Stat({ label, value, note, tone, to, active }:
+  { label: string; value: ReactNode; note: string; tone: string; to?: string; active?: boolean }) {
+  const body = (
+    <>
+      <div className="flex items-center justify-between text-xs font-medium text-muted">
+        {label}
+        {to && <svg aria-hidden="true" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"><path d="M9 6l6 6-6 6" /></svg>}
+      </div>
       <div className={cx('mt-1 text-[28px] font-bold leading-tight', tone)}>{value}</div>
       <div className="text-xs text-muted">{note}</div>
-    </Card>
+    </>
+  )
+  if (!to) return <Card className="p-4">{body}</Card>
+  return (
+    <Link
+      to={to}
+      aria-current={active ? 'page' : undefined}
+      className={cx('block rounded-lg border bg-surface p-4 text-fg no-underline transition-colors hover:border-accent hover:bg-accent-bg/30',
+        active ? 'border-accent ring-2 ring-accent/30' : 'border-line')}
+    >
+      {body}
+    </Link>
   )
 }
 

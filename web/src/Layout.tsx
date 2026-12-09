@@ -100,6 +100,8 @@ export default function Layout() {
           <NavItem to="/" label="Work queue" count={list.length} />
           <NavItem to="/?filter=approvals" label="Approvals" count={approvals} tone="bg-warn-bg text-warn" />
           <NavItem to="/?filter=engineer" label="Engineer review" count={engineer} tone="bg-accent-bg text-accent-strong" />
+          <NavItem to="/?filter=paged" label="Paged (P1)" />
+          <NavItem to="/?filter=routed" label="Routed to a crew" />
           <NavItem to="/work-orders" label="Open work orders" />
           <NavItem to="/past-fixes" label="Past fixes" />
           <NavItem to="/scorecard" label="Scorecard" />

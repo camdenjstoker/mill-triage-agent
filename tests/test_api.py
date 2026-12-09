@@ -140,3 +140,17 @@ def test_deploy_needs_passcode(monkeypatch):
     monkeypatch.setattr("triage.api.load_dotenv", lambda: None)
     with pytest.raises(RuntimeError, match="DEMO_PASSCODE"):
         default_services()
+
+
+def test_working_run_leaves_the_approval_count(client):
+    """While the agent redrafts, the run is not waiting for approval; it comes back when the redraft pauses."""
+    from triage import runs
+
+    tid = post(client, "/api/reports", FORM).json()["thread_id"]
+    post(client, f"/api/runs/{tid}/engineer", {"pick": 0})
+    assert runs.get(tid)["waiting_for"] == "supervisor_review"
+    post(client, f"/api/runs/{tid}/review", {"type": "reject", "message": "Add the strainer"})
+    row = runs.get(tid)  # the redraft is back in the approval list
+    assert row["status"] == "waiting" and row["waiting_for"] == "supervisor_review" and row["attempt"] == 2
+    runs.set_status(tid, "running")  # what the worker does while the agent redrafts
+    assert runs.get(tid)["waiting_for"] is None
