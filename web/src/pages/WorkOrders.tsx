@@ -2,6 +2,7 @@ import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { useState } from 'react'
 import type { PastFix, WorkOrder } from '../api'
 import { MILLS, api } from '../api'
+import { can, useUser } from '../session'
 import { Card, ErrorNote, SafetyBadge, SeverityBadge, Spinner, button, cx, input } from '../ui'
 
 function CloseOut({ wo, onClose }: { wo: WorkOrder; onClose: () => void }) {
@@ -53,11 +54,12 @@ function CloseOut({ wo, onClose }: { wo: WorkOrder; onClose: () => void }) {
 export default function WorkOrders() {
   const orders = useQuery({ queryKey: ['work-orders', 'open'], queryFn: () => api.workOrders('open') })
   const [selected, setSelected] = useState<WorkOrder | null>(null)
+  const canClose = can(useUser(), 'close_work_order')
   return (
     <div className="flex flex-col gap-5">
       <header>
         <h1 className="m-0 text-2xl font-semibold">Open work orders</h1>
-        <p className="mt-1 mb-0 text-sm text-muted">Approved and in-progress orders. When the crew is done, close one out with their notes.</p>
+        <p className="mt-1 mb-0 text-sm text-muted">Approved and in-progress orders.{canClose ? ' When the crew is done, close one out with their notes.' : ' The crew closes them out when the work is done.'}</p>
       </header>
       <ErrorNote error={orders.error} />
       <div className="flex flex-wrap items-start gap-5">
@@ -79,7 +81,7 @@ export default function WorkOrders() {
                   <td className="border-b border-line-muted px-3.5 py-3">{wo.symptom}</td>
                   <td className="border-b border-line-muted px-3.5 py-3 font-mono text-xs whitespace-nowrap">{wo.crew_id}</td>
                   <td className="border-b border-line-muted px-3.5 py-3">
-                    <button type="button" className="whitespace-nowrap rounded-md border border-line px-2.5 py-1 text-[13px] font-semibold hover:bg-subtle" onClick={() => setSelected(wo)}>Close out</button>
+                    {canClose && <button type="button" className="whitespace-nowrap rounded-md border border-line px-2.5 py-1 text-[13px] font-semibold hover:bg-subtle" onClick={() => setSelected(wo)}>Close out</button>}
                   </td>
                 </tr>
               ))}

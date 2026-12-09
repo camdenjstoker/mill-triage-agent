@@ -28,7 +28,14 @@ def client(tmp_path, monkeypatch):
     services = Services(fake_agents(cp, replies), cp)
     with TestClient(create_app(lambda: services)) as c:
         c.services = services
+        c.headers.update(sign_in(c, "admin", "Dev"))  # admin may do everything; role tests sign in again
         yield c
+
+
+def sign_in(client, role, name="Pat", passcode=None):
+    r = client.post("/api/login", json={"name": name, "role": role, "passcode": passcode})
+    assert r.status_code == 200, r.text
+    return {"Authorization": f"Bearer {r.json()['token']}"}
 
 
 def post(client, url, body):
@@ -83,15 +90,44 @@ def test_bad_form_is_rejected(client):
     assert client.post("/api/reports", json=FORM | {"description": ""}).status_code == 422
 
 
-def test_passcode_and_daily_limit(client, monkeypatch):
+def test_sign_in_and_daily_limit(client, monkeypatch):
     monkeypatch.setenv("DEMO_PASSCODE", "mill")
-    assert client.get("/api/health").status_code == 200
-    assert client.get("/api/runs").status_code == 401
-    assert client.get("/api/runs", headers={"X-Demo-Passcode": "nope"}).status_code == 401
-    assert client.get("/api/runs", headers={"X-Demo-Passcode": "mill"}).status_code == 200
+    assert client.get("/api/health").json()["passcode_required"] is True
+    assert client.get("/api/runs", headers={"Authorization": ""}).status_code == 401  # not signed in
+    assert client.get("/api/runs", headers={"Authorization": "Bearer forged.token"}).status_code == 401
+    bad = client.post("/api/login", json={"name": "Pat", "role": "supervisor", "passcode": "nope"})
+    assert bad.status_code == 401
+    # The passcode signs the token, so a new passcode signs everyone out
+    headers = sign_in(client, "supervisor", passcode="mill")
+    me = client.get("/api/me", headers=headers).json()
+    assert me["role"] == "supervisor" and "review" in me["can"] and "engineer_pick" not in me["can"]
     monkeypatch.setenv("DEMO_DAILY_RUNS", "0")
-    r = client.post("/api/reports", json=FORM, headers={"X-Demo-Passcode": "mill"})
-    assert r.status_code == 429
+    assert client.post("/api/reports", json=FORM, headers=headers).status_code == 429
+
+
+def test_each_role_can_only_do_its_job(client):
+    """Permissions are enforced by the API, not only hidden in the UI."""
+    as_ = {role: sign_in(client, role, name) for role, name in
+           [("operator", "Olu"), ("crew", "Cam"), ("engineer", "Eli"), ("supervisor", "Sam")]}
+    r = client.post("/api/reports", json={k: v for k, v in FORM.items() if k != "reporter"}, headers=as_["operator"])
+    client.services.wait_idle()
+    tid = r.json()["thread_id"]
+    assert client.get(f"/api/runs/{tid}").json()["state"]["report"]["reporter"] == "Olu"  # from the sign-in
+
+    for role in ("operator", "crew", "supervisor"):
+        assert client.post(f"/api/runs/{tid}/engineer", json={"pick": 0}, headers=as_[role]).status_code == 403
+    assert client.post(f"/api/runs/{tid}/engineer", json={"pick": 0}, headers=as_["engineer"]).status_code == 202
+    client.services.wait_idle()
+    for role in ("operator", "crew", "engineer"):
+        assert client.post(f"/api/runs/{tid}/review", json={"type": "approve"}, headers=as_[role]).status_code == 403
+    assert client.post(f"/api/runs/{tid}/review", json={"type": "approve"}, headers=as_["supervisor"]).status_code == 202
+    client.services.wait_idle()
+    state = client.get(f"/api/runs/{tid}").json()["state"]
+    assert state["engineer_by"] == "Eli (Engineer)" and state["decisions"][-1]["by"] == "Sam (Supervisor)"
+
+    assert client.post("/api/demo/reset", headers=as_["supervisor"]).status_code == 403
+    assert client.get("/api/scorecard", headers=as_["operator"]).status_code == 403
+    assert client.post("/api/work-orders/WO-1045/close", json={"notes": "x"}, headers=as_["engineer"]).status_code == 403
 
 
 def test_close_out_and_reset(client):

@@ -1,9 +1,34 @@
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { useState } from 'react'
-import { Link, Outlet, useLocation } from 'react-router'
-import { ApiError, api, isBusy, setPasscode } from './api'
-import { button, cx, input } from './ui'
+import { Link, Navigate, Outlet, useLocation, useNavigate } from 'react-router'
+import type { RunRow } from './api'
+import { api, isBusy } from './api'
+import type { Role } from './session'
+import { ROLE_INFO, can, signOut, useUser } from './session'
 import { ThemeSwitch } from './theme'
+import { cx } from './ui'
+
+type NavDef = { to: string; label: string; roles: Role[] | 'all'; count?: (runs: RunRow[], name: string) => number; tone?: string }
+
+// Each role's menu, in order. Its first item is its home page.
+const NAV: NavDef[] = [
+  { to: '/?filter=mine', label: 'My reports', roles: ['operator'], count: (r, n) => r.filter((x) => x.reporter === n).length },
+  { to: '/?filter=approvals', label: 'Approvals', roles: ['supervisor'], tone: 'bg-warn-bg text-warn',
+    count: (r) => r.filter((x) => x.waiting_for === 'supervisor_review').length },
+  { to: '/?filter=engineer', label: 'Engineer review', roles: ['engineer'], tone: 'bg-accent-bg text-accent-strong',
+    count: (r) => r.filter((x) => x.waiting_for === 'engineer_pick').length },
+  { to: '/work-orders', label: 'Open work orders', roles: ['crew'] },
+  { to: '/', label: 'Work queue', roles: ['crew', 'engineer', 'supervisor', 'admin'], count: (r) => r.length },
+  { to: '/?filter=approvals', label: 'Approvals', roles: ['admin'], tone: 'bg-warn-bg text-warn',
+    count: (r) => r.filter((x) => x.waiting_for === 'supervisor_review').length },
+  { to: '/?filter=engineer', label: 'Engineer review', roles: ['supervisor', 'admin'], tone: 'bg-accent-bg text-accent-strong',
+    count: (r) => r.filter((x) => x.waiting_for === 'engineer_pick').length },
+  { to: '/?filter=paged', label: 'Paged (P1)', roles: ['supervisor', 'admin'] },
+  { to: '/?filter=routed', label: 'Routed to a crew', roles: ['crew', 'supervisor', 'admin'] },
+  { to: '/work-orders', label: 'Open work orders', roles: ['engineer', 'supervisor', 'admin'] },
+  { to: '/past-fixes', label: 'Past fixes', roles: ['crew', 'engineer', 'supervisor', 'admin'] },
+  { to: '/scorecard', label: 'Scorecard', roles: ['engineer', 'supervisor', 'admin'] },
+]
 
 export function useRuns() {
   return useQuery({
@@ -33,23 +58,6 @@ function NavItem({ to, label, count, tone }: { to: string; label: string; count?
   )
 }
 
-function PasscodeGate() {
-  const [value, setValue] = useState('')
-  const qc = useQueryClient()
-  return (
-    <form
-      className="mx-auto mt-24 flex max-w-sm flex-col gap-3 rounded-lg border border-line bg-surface p-6"
-      onSubmit={(e) => { e.preventDefault(); setPasscode(value); qc.invalidateQueries() }}
-    >
-      <h1 className="m-0 text-xl font-semibold">Demo passcode</h1>
-      <p className="m-0 text-sm text-muted">This demo runs real AI models, so it is behind a passcode.</p>
-      <label htmlFor="passcode" className="text-sm font-semibold">Passcode</label>
-      <input id="passcode" type="password" className={input} value={value} onChange={(e) => setValue(e.target.value)} autoFocus />
-      <button type="submit" className={button.primary}>Continue</button>
-    </form>
-  )
-}
-
 function ResetDemo() {
   const qc = useQueryClient()
   const [sure, setSure] = useState(false)
@@ -72,18 +80,44 @@ function ResetDemo() {
   )
 }
 
+function UserCard() {
+  const user = useUser()!
+  const navigate = useNavigate()
+  const qc = useQueryClient()
+  return (
+    <div className="flex items-center gap-2.5 rounded-lg border border-line bg-canvas p-2.5">
+      <span aria-hidden="true" className="flex size-8 flex-none items-center justify-center rounded-full bg-accent-bg text-sm font-bold text-accent-strong">
+        {user.name.slice(0, 1).toUpperCase()}
+      </span>
+      <span className="min-w-0 flex-1">
+        <span className="block truncate text-sm font-semibold text-fg">{user.name}</span>
+        <span className="block text-xs text-muted">{user.role_label}</span>
+      </span>
+      <button type="button" className="rounded-md px-2 py-1 text-xs font-medium text-accent hover:bg-accent-bg"
+        onClick={() => { signOut(); qc.clear(); navigate('/login') }}>
+        Switch
+      </button>
+    </div>
+  )
+}
+
 export default function Layout() {
+  const user = useUser()
+  if (!user) return <Navigate to="/login" replace />
+  return <SignedIn />
+}
+
+function SignedIn() {
+  const user = useUser()!
   const runs = useRuns()
   const health = useQuery({ queryKey: ['health'], queryFn: api.health, staleTime: Infinity })
-  const locked = runs.error instanceof ApiError && runs.error.status === 401
   const list = runs.data ?? []
-  const approvals = list.filter((r) => r.waiting_for === 'supervisor_review').length
-  const engineer = list.filter((r) => r.waiting_for === 'engineer_pick').length
+  const nav = NAV.filter((n) => n.roles === 'all' || n.roles.includes(user.role))
 
   return (
     <div className="flex min-h-screen flex-wrap">
       <nav aria-label="Main" className="flex flex-[1_1_220px] flex-col gap-6 border-r border-line bg-surface px-4 py-5 md:max-w-[260px]">
-        <Link to="/" className="flex items-center gap-2.5 text-fg no-underline">
+        <Link to={ROLE_INFO[user.role].home} className="flex items-center gap-2.5 text-fg no-underline">
           <span className="flex size-8 items-center justify-center rounded-lg bg-fg text-canvas">
             <svg aria-hidden="true" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"><path d="M14.7 6.3a1 1 0 0 0 0 1.4l1.6 1.6a1 1 0 0 0 1.4 0l3.77-3.77a6 6 0 0 1-7.94 7.94l-6.91 6.91a2.12 2.12 0 0 1-3-3l6.91-6.91a6 6 0 0 1 7.94-7.94l-3.76 3.76z" /></svg>
           </span>
@@ -92,28 +126,24 @@ export default function Layout() {
             <span className="block text-xs text-muted">Demo · both mills</span>
           </span>
         </Link>
-        <Link to="/new" className="flex h-10 items-center justify-center gap-2 rounded-md bg-go text-sm font-semibold text-on-go no-underline hover:brightness-95">
-          <svg aria-hidden="true" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.2" strokeLinecap="round"><path d="M12 5v14M5 12h14" /></svg>
-          New report
-        </Link>
+        {can(user, 'submit_report') && (
+          <Link to="/new" className="flex h-10 items-center justify-center gap-2 rounded-md bg-go text-sm font-semibold text-on-go no-underline hover:brightness-95">
+            <svg aria-hidden="true" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.2" strokeLinecap="round"><path d="M12 5v14M5 12h14" /></svg>
+            New report
+          </Link>
+        )}
         <div className="flex flex-col gap-0.5">
-          <NavItem to="/" label="Work queue" count={list.length} />
-          <NavItem to="/?filter=approvals" label="Approvals" count={approvals} tone="bg-warn-bg text-warn" />
-          <NavItem to="/?filter=engineer" label="Engineer review" count={engineer} tone="bg-accent-bg text-accent-strong" />
-          <NavItem to="/?filter=paged" label="Paged (P1)" />
-          <NavItem to="/?filter=routed" label="Routed to a crew" />
-          <NavItem to="/work-orders" label="Open work orders" />
-          <NavItem to="/past-fixes" label="Past fixes" />
-          <NavItem to="/scorecard" label="Scorecard" />
+          {nav.map((n) => <NavItem key={n.to + n.label} to={n.to} label={n.label} count={n.count?.(list, user.name)} tone={n.tone} />)}
         </div>
         <div className="mt-auto flex flex-col gap-2 border-t border-line pt-4 text-xs text-muted">
-          <div>Model: <span className="font-mono text-fg">{health.data?.model?.split(':').pop() ?? '…'}</span></div>
+          <UserCard />
+          {user.role === 'admin' && <div>Model: <span className="font-mono text-fg">{health.data?.model?.split(':').pop() ?? '…'}</span></div>}
           <ThemeSwitch />
-          <ResetDemo />
+          {can(user, 'reset_demo') && <ResetDemo />}
         </div>
       </nav>
       <main className="min-w-0 flex-[999_1_560px] px-8 py-7">
-        {locked ? <PasscodeGate /> : <Outlet />}
+        <Outlet />
       </main>
     </div>
   )

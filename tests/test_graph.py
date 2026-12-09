@@ -171,3 +171,19 @@ def test_reject_never_closes_the_run(tmp_path):
     state, waiting = resume_report(thread_id, {"type": "reject", "message": "Add the parts needed"}, a)
     assert waiting["type"] == "engineer_pick" and state["round"] == 1
     assert "could not make a new draft" in state["why"] and state["outcome"] != "rejected"
+
+
+def test_nothing_saves_without_the_supervisor(tmp_path, monkeypatch):
+    """Even if the approval pause were skipped, the save tool refuses: only an approve recorded by code saves."""
+    from contextlib import closing
+
+    import triage.rules as rules
+    monkeypatch.setattr(rules, "draft_ready_for_supervisor", lambda request: False)  # the pause never fires
+    count = lambda: closing(db.connect()).__enter__().execute("SELECT COUNT(*) FROM work_orders").fetchone()[0]
+    before = count()
+    cp, _ = open_memory(tmp_path / "memory.sqlite")
+    a = agents(cp, [save_call(1), AIMessage("Saved, it was minor.")])
+    thread_id, _, _ = start_report(REPORT, a)
+    state, waiting = resume_report(thread_id, {"pick": 0}, a)
+    assert state["outcome"] != "approved" and not state.get("wo_id")
+    assert count() == before  # no work order was written

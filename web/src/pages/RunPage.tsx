@@ -3,7 +3,21 @@ import { useState } from 'react'
 import { Link, useParams } from 'react-router'
 import type { Draft, Option, RunState, RunView, Step, TraceItem } from '../api'
 import { MILLS, api, isBusy } from '../api'
+import type { Action } from '../session'
+import { can, useUser } from '../session'
 import { Card, ErrorNote, RunStatus, SafetyBadge, SeverityBadge, Spinner, Who, button, cx, input } from '../ui'
+
+/** Shown to roles that may not answer this step: who it is waiting for. */
+function WaitingOn({ who, action, children }: { who: string; action: Action; children: React.ReactNode }) {
+  const user = useUser()
+  if (can(user, action)) return <>{children}</>
+  return (
+    <Card className="flex flex-col gap-1 p-6 text-sm">
+      <div className="font-semibold">Waiting for {who}</div>
+      <div className="text-muted">Signed in as {user?.role_label}, you can follow this report; {who} makes this decision.</div>
+    </Card>
+  )
+}
 
 function stepDetail(step: Step, s: RunState): string {
   switch (step.key) {
@@ -31,13 +45,13 @@ function stepDetail(step: Step, s: RunState): string {
     case 'engineer':
       if (step.state === 'waiting') return 'Waiting for an engineer to pick an option.'
       if (step.state !== 'done') return ''
-      return s.engineer_pick == null ? 'Engineer will write their own plan.' : `Engineer picked option ${s.engineer_pick + 1}.`
+      return `${s.engineer_by ?? 'Engineer'} ${s.engineer_pick == null ? 'will write their own plan' : `picked option ${s.engineer_pick + 1}`}.`
     case 'draft':
       return step.state === 'done' ? 'Crew, parts, stock, source and LOTO checked by code.' : ''
     case 'review': {
       const d = s.decisions ?? []
       if (step.state === 'waiting') return d.length ? `Rejected ${d.filter((x) => x.type === 'reject').length}x so far; new draft waiting.` : 'Waiting for the supervisor.'
-      return d.map((x) => (x.type === 'approve' ? 'Approved' : `Rejected: ${x.message}`)).join(' · ')
+      return d.map((x) => (x.type === 'approve' ? `Approved${x.by ? ` by ${x.by}` : ''}` : `Rejected${x.by ? ` by ${x.by}` : ''}: ${x.message}`)).join(' · ')
     }
   }
   return ''
@@ -239,6 +253,8 @@ function Outcome({ run }: { run: RunView }) {
 }
 
 export default function RunPage() {
+  const user = useUser()
+  const showTrace = !!user && ['engineer', 'supervisor', 'admin'].includes(user.role)
   const { id = '' } = useParams()
   const run = useQuery({
     queryKey: ['run', id],
@@ -278,7 +294,7 @@ export default function RunPage() {
           <h2 className="m-0 text-base font-semibold">What the agent did</h2>
           <Timeline run={r} />
           {s.match_wo_id && <PastFixCard woId={s.match_wo_id} mill={r.mill} />}
-          <Trace trace={r.trace} tokens={r.tokens} />
+          {showTrace && <Trace trace={r.trace} tokens={r.tokens} />}
         </section>
 
         <section aria-label="Next step" className="min-w-0 flex-[999_1_560px]">
@@ -289,8 +305,12 @@ export default function RunPage() {
               The agent is working on {r.steps.find((x) => x.state === 'running')?.label.toLowerCase() ?? 'the next step'}. This page updates by itself.
             </Card>
           )}
-          {w?.type === 'supervisor_review' && r.status === 'waiting' && <Review run={r} draft={w.draft} />}
-          {w?.type === 'engineer_pick' && r.status === 'waiting' && <Pick run={r} options={w.options.options} />}
+          {w?.type === 'supervisor_review' && r.status === 'waiting' && (
+            <WaitingOn who="a supervisor" action="review"><Review run={r} draft={w.draft} /></WaitingOn>
+          )}
+          {w?.type === 'engineer_pick' && r.status === 'waiting' && (
+            <WaitingOn who="an engineer" action="engineer_pick"><Pick run={r} options={w.options.options} /></WaitingOn>
+          )}
           {r.status === 'done' && <Outcome run={r} />}
         </section>
       </div>

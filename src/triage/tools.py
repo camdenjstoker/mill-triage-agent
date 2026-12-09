@@ -164,6 +164,9 @@ class DraftContext:
     reported_at: str
     source_wo_id: str | None = None  # the matched past fix, or None on the engineer path
     safety_controls: list[str] = field(default_factory=list)
+    # The one save_work_order call a supervisor approved. Code sets it from the
+    # supervisor's answer; without it nothing saves, whatever the model does.
+    approved_call_id: str | None = None
 
 
 @tool
@@ -200,7 +203,11 @@ def save_work_order(draft: WorkOrderDraft, runtime: ToolRuntime[DraftContext]) -
     errors, short = validate_draft(draft, ctx)
     if errors:
         return "NOT SAVED. Fix these and call save_work_order again:\n- " + "\n- ".join(errors)
-    wo_id = save_approved(draft, ctx)  # only reached after the supervisor approves
+    if not ctx.approved_call_id or runtime.tool_call_id != ctx.approved_call_id:
+        # Belt and braces: the approval pause should make this unreachable. Only a
+        # supervisor's approve, recorded by code, can save a work order.
+        return "NOT SAVED: a supervisor has not approved this draft. Call save_work_order again for review."
+    wo_id = save_approved(draft, ctx)
     if short:
         return f"Saved as {wo_id} (approved). PARTS TO ORDER: " + "; ".join(short) + ". A planner will order them."
     return f"Saved as {wo_id} (approved)."

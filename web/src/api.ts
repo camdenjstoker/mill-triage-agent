@@ -1,4 +1,6 @@
 // Types and calls for the FastAPI backend (src/triage/api.py).
+import type { Role, User } from './session'
+import { getToken, signOut } from './session'
 
 export type Mill = 'pulp_paper' | 'sawmill'
 export type Severity = 'P1' | 'P2' | 'P3' | 'P4'
@@ -83,7 +85,8 @@ export interface RunState {
   options?: { options: Option[] } | null
   engineer_pick?: number | null
   drafts?: Draft[]
-  decisions?: { type: 'approve' | 'reject'; message?: string; round?: number }[]
+  decisions?: { type: 'approve' | 'reject'; message?: string; round?: number; by?: string }[]
+  engineer_by?: string | null
   round?: number
   wo_id?: string | null
   route?: { wo_id: string; crew_id: string; cmms_queue: string; channel: string; message: string } | null
@@ -118,14 +121,10 @@ export interface ScoreCard {
 }
 
 export interface ReportIn {
-  reporter: string; mill: Mill; asset_id: string; description: string; reporter_says_urgent: boolean
+  reporter?: string; mill: Mill; asset_id: string; description: string; reporter_says_urgent: boolean
 }
 
 // --- Calls -------------------------------------------------------------------------
-
-const PASSCODE_KEY = 'mill-triage-passcode'
-export const getPasscode = () => localStorage.getItem(PASSCODE_KEY) ?? ''
-export const setPasscode = (v: string) => localStorage.setItem(PASSCODE_KEY, v)
 
 export class ApiError extends Error {
   status: number
@@ -138,8 +137,9 @@ export class ApiError extends Error {
 async function call<T>(path: string, init: RequestInit = {}): Promise<T> {
   const res = await fetch(`/api${path}`, {
     ...init,
-    headers: { 'Content-Type': 'application/json', 'X-Demo-Passcode': getPasscode(), ...init.headers },
+    headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${getToken()}`, ...init.headers },
   })
+  if (res.status === 401 && path !== '/login') signOut()  // expired or signed out: back to the sign-in page
   if (!res.ok) {
     let detail = res.statusText
     try {
@@ -156,7 +156,9 @@ const post = <T>(path: string, body?: unknown) =>
   call<T>(path, { method: 'POST', body: body === undefined ? undefined : JSON.stringify(body) })
 
 export const api = {
-  health: () => call<{ ok: boolean; model: string | null }>('/health'),
+  health: () => call<{ ok: boolean; model: string | null; passcode_required: boolean }>('/health'),
+  login: (name: string, role: Role, passcode: string) =>
+    post<{ token: string; user: User }>('/login', { name, role, passcode: passcode || null }),
   runs: () => call<RunRow[]>('/runs'),
   run: (id: string) => call<RunView>(`/runs/${encodeURIComponent(id)}`),
   submit: (body: ReportIn) => post<RunRow>('/reports', body),

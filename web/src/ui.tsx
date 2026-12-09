@@ -3,6 +3,7 @@ import type { ReactNode } from 'react'
 import { Link } from 'react-router'
 import type { RunRow, Severity } from './api'
 import { isBusy } from './api'
+import { can, useUser } from './session'
 
 export function cx(...parts: (string | false | null | undefined)[]) {
   return parts.filter(Boolean).join(' ')
@@ -84,11 +85,16 @@ export const input = 'w-full rounded-md border border-line bg-surface px-3 py-2 
 
 /** The "what happens next" cell for one run, used in the queue. */
 export function RunStatus({ run }: { run: RunRow }) {
+  const user = useUser()
   const to = `/runs/${encodeURIComponent(run.thread_id)}`
   if (isBusy(run.status))
     return <span className="inline-flex items-center gap-2 font-medium text-accent-strong"><Spinner />Agent working</span>
   if (run.status === 'error')
     return <span className="font-semibold text-danger">Error<div className="text-xs font-normal text-muted">{run.error?.slice(0, 60)}</div></span>
+  if (run.waiting_for === 'supervisor_review' && !can(user, 'review'))
+    return <span className="font-medium text-attention">{run.attempt > 1 ? 'Redraft waiting' : 'Waiting'} for a supervisor</span>
+  if (run.waiting_for === 'engineer_pick' && !can(user, 'engineer_pick'))
+    return <span className="font-medium text-attention">Waiting for an engineer</span>
   if (run.waiting_for === 'supervisor_review')
     return (
       <div>

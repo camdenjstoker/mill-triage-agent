@@ -7,8 +7,8 @@ frontend polls GET /api/runs/{thread_id}. One worker thread runs jobs in
 order: the agents share one SQLite database and one vector store, and it
 keeps API spend to one report at a time.
 
-Demo guards (env): DEMO_PASSCODE (sent as the X-Demo-Passcode header; unset =
-open), DEMO_DAILY_RUNS (new reports per day, default 50). APP_DATA_DIR holds
+Demo guards (env): DEMO_PASSCODE (asked for at sign-in; unset = open; see
+auth.py for the roles and what each may do), DEMO_DAILY_RUNS (new reports per day, default 50). APP_DATA_DIR holds
 the app's mill.sqlite and memory.sqlite (default: the Railway volume's mount
 path if there is one, else data/app), so evals never touch the app's data.
 REQUIRE_DEMO_PASSCODE=1 (set in the Dockerfile) refuses to start without a
@@ -32,10 +32,10 @@ from dotenv import load_dotenv
 from fastapi import APIRouter, Depends, FastAPI, HTTPException, Query
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import FileResponse
-from fastapi.security import APIKeyHeader
 from pydantic import BaseModel, Field, ValidationError
 
 from triage import db, past_fixes, pipeline, runs
+from triage.auth import ROLES, Role, User, check_passcode, current_user, make_token, require
 from triage.models import Mill, Report
 
 ROOT = Path(__file__).resolve().parents[2]
@@ -77,8 +77,9 @@ def default_services() -> Services:
 
 
 class ReportIn(BaseModel):
-    """The New report form. Code sets report_id and submitted_at."""
-    reporter: str = Field(min_length=1, max_length=80)
+    """The New report form. Code sets report_id and submitted_at; the reporter
+    defaults to the signed-in user."""
+    reporter: str | None = Field(None, min_length=1, max_length=80)
     mill: Mill
     asset_id: str = Field(min_length=1, max_length=40)
     description: str = Field(min_length=1, max_length=2000)
@@ -100,16 +101,13 @@ class CloseoutIn(BaseModel):
     notes: str = Field(min_length=1, max_length=4000)
 
 
+class LoginIn(BaseModel):
+    name: str = Field(min_length=1, max_length=60)
+    role: Role
+    passcode: str | None = None
+
+
 # --- The app -------------------------------------------------------------------------
-
-passcode_header = APIKeyHeader(name="X-Demo-Passcode", auto_error=False)
-
-
-def check_passcode(key: str | None = Depends(passcode_header)) -> None:
-    expected = os.environ.get("DEMO_PASSCODE")
-    if expected and not (key and secrets.compare_digest(key, expected)):
-        raise HTTPException(401, "Wrong or missing demo passcode")
-
 
 def create_app(setup=default_services) -> FastAPI:
     """setup() builds the Services at startup; tests pass one with fake agents."""
@@ -126,9 +124,21 @@ def create_app(setup=default_services) -> FastAPI:
 
     @app.get("/api/health")
     def health():
-        return {"ok": True, "model": os.environ.get("AGENT_MODEL")}
+        return {"ok": True, "model": os.environ.get("AGENT_MODEL"),
+                "passcode_required": bool(os.environ.get("DEMO_PASSCODE")), "roles": ROLES}
 
-    api = APIRouter(prefix="/api", dependencies=[Depends(check_passcode)])
+    @app.post("/api/login")
+    def login(body: LoginIn):
+        """Demo sign-in: the passcode, a name and a role -> a signed session token."""
+        check_passcode(body.passcode)
+        user = User(body.name.strip(), body.role)
+        return {"token": make_token(user), "user": user.public()}
+
+    api = APIRouter(prefix="/api", dependencies=[Depends(current_user)])
+
+    @api.get("/me")
+    def me(user: User = Depends(current_user)):
+        return user.public()
 
     def svc() -> Services:
         return app.state.services
@@ -164,7 +174,7 @@ def create_app(setup=default_services) -> FastAPI:
 
     # Reports and runs
     @api.post("/reports", status_code=202)
-    def submit_report(body: ReportIn):
+    def submit_report(body: ReportIn, user: User = Depends(require("submit_report"))):
         limit = int(os.environ.get("DEMO_DAILY_RUNS", "50"))
         if runs.started_today() >= limit:
             raise HTTPException(429, f"Demo limit of {limit} reports a day reached")
@@ -172,6 +182,7 @@ def create_app(setup=default_services) -> FastAPI:
 
         asset = get_asset(body.asset_id)
         form = body.model_dump() | {
+            "reporter": body.reporter or user.name,
             "report_id": runs.next_report_id(),
             "submitted_at": datetime.now().isoformat(timespec="seconds"),
             "area": body.area or (asset["area"] if asset else "Unknown"),
@@ -194,19 +205,20 @@ def create_app(setup=default_services) -> FastAPI:
         return view(thread_id)
 
     @api.post("/runs/{thread_id}/engineer", status_code=202)
-    def engineer_pick(thread_id: str, body: EngineerPick):
+    def engineer_pick(thread_id: str, body: EngineerPick, user: User = Depends(require("engineer_pick"))):
         waiting_for(thread_id, "engineer_pick")
         runs.set_status(thread_id, "queued")
-        svc().executor.submit(job, thread_id, lambda: pipeline.resume_report(thread_id, body.model_dump(), svc().agents))
+        answer = body.model_dump() | {"by": f"{user.name} ({ROLES[user.role]})"}
+        svc().executor.submit(job, thread_id, lambda: pipeline.resume_report(thread_id, answer, svc().agents))
         return runs.get(thread_id)
 
     @api.post("/runs/{thread_id}/review", status_code=202)
-    def supervisor_review(thread_id: str, body: Decision):
+    def supervisor_review(thread_id: str, body: Decision, user: User = Depends(require("review"))):
         waiting_for(thread_id, "supervisor_review")
         if body.type == "reject" and not (body.message or "").strip():
             raise HTTPException(422, "A rejection needs a note for the agent")
         runs.set_status(thread_id, "queued")
-        answer = body.model_dump(exclude_none=True)
+        answer = body.model_dump(exclude_none=True) | {"by": f"{user.name} ({ROLES[user.role]})"}
         svc().executor.submit(job, thread_id, lambda: pipeline.resume_report(thread_id, answer, svc().agents))
         return runs.get(thread_id)
 
@@ -231,7 +243,7 @@ def create_app(setup=default_services) -> FastAPI:
         return [dict(r) | {"safety_flag": bool(r["safety_flag"])} for r in rows]
 
     @api.post("/work-orders/{wo_id}/close")
-    def close_work_order(wo_id: str, body: CloseoutIn):
+    def close_work_order(wo_id: str, body: CloseoutIn, user: User = Depends(require("close_work_order"))):
         """Crew notes -> past fix. Runs on the worker (waits for it), so it never
         overlaps a report run."""
         from triage.closeout import build_closeout_agent, close_out
@@ -254,11 +266,11 @@ def create_app(setup=default_services) -> FastAPI:
         return [f for f in past_fixes.closed_orders() if mill is None or f["mill"] == mill]
 
     @api.get("/scorecard")
-    def scorecard():
+    def scorecard(user: User = Depends(require("scorecard"))):
         return load_scorecard()
 
     @api.post("/demo/reset")
-    def reset_demo():
+    def reset_demo(user: User = Depends(require("reset_demo"))):
         """Back to the seed data: rebuild the mill database and past-fix store,
         and delete every run's saved threads."""
         def work():

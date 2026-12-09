@@ -82,17 +82,33 @@ An agent run takes 10–30 s, so a POST queues the work and returns at once; the
 
 | Endpoint | What it does |
 | --- | --- |
-| `POST /api/reports` | Submit a report (reporter, mill, asset_id, description, urgent). Code sets the report ID and time. |
+| `POST /api/login` | Demo sign-in: `{name, role, passcode}` → a signed session token (send it as `Authorization: Bearer …`) |
+| `GET /api/me` | The signed-in user, their role and what it may do |
+| `POST /api/reports` | Submit a report (mill, asset_id, description, urgent). Code sets the report ID and time; the reporter is the signed-in user. |
 | `GET /api/runs` | The work queue: every run, with status and what it waits for |
 | `GET /api/runs/{thread_id}` | One run: state, steps (done / waiting), each agent's tool calls, tokens |
-| `POST /api/runs/{thread_id}/engineer` | `{"pick": 0-2}` or `{"pick": null}` (the engineer writes their own plan) |
-| `POST /api/runs/{thread_id}/review` | `{"type": "approve"}` or `{"type": "reject", "message": "..."}` |
+| `POST /api/runs/{thread_id}/engineer` | Engineer: `{"pick": 0-2}` or `{"pick": null}` (they write their own plan) |
+| `POST /api/runs/{thread_id}/review` | Supervisor: `{"type": "approve"}` or `{"type": "reject", "message": "..."}` |
 | `GET /api/assets`, `GET /api/work-orders`, `GET /api/past-fixes?q=` | Mill data for the forms and lists |
-| `POST /api/work-orders/{wo_id}/close` | Crew notes → close-out agent → a new past fix |
+| `POST /api/work-orders/{wo_id}/close` | Crew: notes → close-out agent → a new past fix |
 | `GET /api/scorecard` | The newest eval results per model, from `evals/results/` |
-| `POST /api/demo/reset` | Back to the seed data: rebuild the database and store, delete every run's threads |
+| `POST /api/demo/reset` | Admin: back to the seed data, rebuild the database and store, delete every run's threads |
 
-Demo settings in `.env`: `DEMO_PASSCODE` (sent as the `X-Demo-Passcode` header; unset means open), `DEMO_DAILY_RUNS` (new reports per day, default 50), `APP_DATA_DIR` (the app's `mill.sqlite` and `memory.sqlite`, default `data/app/`, kept apart from the eval database), `FRONTEND_ORIGINS` (CORS, default `http://localhost:5173`).
+### Roles
+
+Sign-in ([auth.py](src/triage/auth.py)) is a name and one of five roles, behind the demo passcode. The server signs a token holding the role and checks it on every call, so permissions are enforced by the API, not only hidden in the UI. Who picked an option and who approved or rejected is recorded on the run.
+
+| Role | Home page | May |
+| --- | --- | --- |
+| Line operations | My reports | Submit reports, follow their own |
+| Maintenance crew | Open work orders | Submit reports, close out orders with crew notes |
+| Engineer | Engineer review | Pick 1 of 3 options; scorecard |
+| Supervisor | Approvals | Approve / reject drafts; scorecard |
+| Dev / admin | Work queue | Everything, plus agent traces and demo reset |
+
+Everyone can read reports, work orders and past fixes. A work order saves only with a supervisor's approval: besides the approval pause, the save tool refuses any call except the one the supervisor approved (`approved_call_id`, set by code). For production, swap `auth.py`'s sign-in for the mill's SSO and keep the roles table.
+
+Demo settings in `.env`: `DEMO_PASSCODE` (asked for at sign-in, and it signs the session tokens; unset means open), `SESSION_SECRET` (optional, signs tokens instead of the passcode), `DEMO_DAILY_RUNS` (new reports per day, default 50), `APP_DATA_DIR` (the app's `mill.sqlite` and `memory.sqlite`, default `data/app/`, kept apart from the eval database), `FRONTEND_ORIGINS` (CORS, default `http://localhost:5173`).
 
 ## Web app
 
@@ -127,7 +143,7 @@ One service runs everything: the `Dockerfile` builds the React app, then runs Fa
    | `DEMO_PASSCODE` | required: the image refuses to start without it |
    | `DEMO_DAILY_RUNS` | optional, new reports per day (default 50) |
 
-4. **Settings → Networking → Generate domain**, then open it and enter the passcode.
+4. **Settings → Networking → Generate domain**, then open it, pick a role, and enter the passcode.
 
 Keep one replica (a volume can't be shared). Test the same image locally:
 

@@ -3,10 +3,12 @@ import { Link, useNavigate, useSearchParams } from 'react-router'
 import type { Mill, RunRow } from '../api'
 import { MILLS, isBusy } from '../api'
 import { useRuns } from '../Layout'
+import { useUser } from '../session'
 import { Card, ErrorNote, RunStatus, SafetyBadge, SeverityBadge, Spinner, Stat, age, button, cx } from '../ui'
 
 const FILTERS = {
   all: 'All reports',
+  mine: 'My reports',
   approvals: 'Waiting for approval',
   engineer: 'Waiting for engineer',
   paged: 'Paged (P1)',
@@ -14,8 +16,9 @@ const FILTERS = {
 } as const
 type Filter = keyof typeof FILTERS
 
-const MATCH: Record<Filter, (r: RunRow) => boolean> = {
+const MATCH: Record<Filter, (r: RunRow, me: string) => boolean> = {
   all: () => true,
+  mine: (r, me) => r.reporter === me,
   approvals: (r) => r.waiting_for === 'supervisor_review',
   engineer: (r) => r.waiting_for === 'engineer_pick',
   paged: (r) => r.outcome === 'paged',
@@ -24,6 +27,7 @@ const MATCH: Record<Filter, (r: RunRow) => boolean> = {
 
 const BLURB: Record<Filter, string> = {
   all: 'Every report the agent has handled. Items that need a person are on top.',
+  mine: 'Problems you reported, newest first, and what happened to each one.',
   approvals: 'Drafts that passed validation, including redrafts after a reject. Open one to approve or reject it.',
   engineer: 'No past fix matched, or the supervisor rejected a draft twice. Open one to pick an option.',
   paged: 'Emergencies: the on-call supervisor was paged and the agent stopped.',
@@ -42,6 +46,8 @@ function rank(r: RunRow) {
 
 export default function Queue() {
   const runs = useRuns()
+  const user = useUser()
+  const me = user?.name ?? ''
   const navigate = useNavigate()
   const [params, setParams] = useSearchParams()
   const filter = (params.get('filter') as Filter) in FILTERS ? (params.get('filter') as Filter) : 'all'
@@ -50,10 +56,11 @@ export default function Queue() {
   const all = runs.data ?? []
   const shown = all
     .filter((r) => !mill || r.mill === mill)
-    .filter(MATCH[filter])
+    .filter((r) => MATCH[filter](r, me))
     .sort((a, b) => rank(a) - rank(b) || b.created_at.localeCompare(a.created_at))
 
-  const count = (f: (r: RunRow) => boolean) => all.filter(f).length
+  const count = (f: (r: RunRow, me: string) => boolean) => all.filter((r) => f(r, me)).length
+  const showStats = user?.role !== 'operator'
 
   return (
     <div className="flex flex-col gap-5">
@@ -77,7 +84,7 @@ export default function Queue() {
         </div>
       </header>
 
-      <div className="grid grid-cols-2 gap-3 lg:grid-cols-4">
+      {showStats && <div className="grid grid-cols-2 gap-3 lg:grid-cols-4">
         <Stat label="Paged (P1)" value={count(MATCH.paged)} note="On-call supervisor notified" tone="text-danger"
           to={filter === 'paged' ? '/' : '/?filter=paged'} active={filter === 'paged'} />
         <Stat label="Waiting for approval" value={count(MATCH.approvals)} note="Drafts and redrafts to review" tone="text-warn"
@@ -86,7 +93,7 @@ export default function Queue() {
           to={filter === 'engineer' ? '/' : '/?filter=engineer'} active={filter === 'engineer'} />
         <Stat label="Routed to a crew" value={count(MATCH.routed)} note={`Plus ${count((r) => r.outcome === 'duplicate')} duplicate(s) linked`} tone="text-success"
           to={filter === 'routed' ? '/' : '/?filter=routed'} active={filter === 'routed'} />
-      </div>
+      </div>}
 
       {filter !== 'all' && (
         <div className="flex items-center gap-3 text-sm">
@@ -113,9 +120,10 @@ export default function Queue() {
             {!runs.isPending && shown.length === 0 && (
               <tr>
                 <td colSpan={7} className="px-3.5 py-12 text-center">
-                  <div className="font-semibold">{all.length ? 'Nothing here right now' : 'No reports yet'}</div>
+                  <div className="font-semibold">{filter === 'mine' ? 'No reports from you yet' : all.length ? 'Nothing here right now' : 'No reports yet'}</div>
                   <div className="mt-1 text-muted">
-                    {all.length ? 'Try another filter.' : <>Start with a <Link to="/new" className="text-accent">new report</Link>, the way an operator would.</>}
+                    {filter === 'mine' ? <>You haven't reported anything yet. <Link to="/new" className="text-accent">Report a problem</Link>.</>
+                      : all.length ? 'Try another filter.' : <>Start with a <Link to="/new" className="text-accent">new report</Link>, the way an operator would.</>}
                   </div>
                 </td>
               </tr>

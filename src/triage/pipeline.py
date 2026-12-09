@@ -113,6 +113,7 @@ class TriageState(TypedDict, total=False):
     safety_controls: list[str]
     options: dict | None           # TroubleshootOptions
     engineer_pick: int | None
+    engineer_by: str | None        # who picked, from the signed-in user
     basis: str                     # what the draft follows: a past fix or the engineer's option
     source_wo_id: str | None
     pending_draft: dict | None     # WorkOrderDraft waiting for the supervisor
@@ -288,12 +289,12 @@ def engineer_node(s: TriageState) -> dict:
     their own plan (the run ends at "engineer")."""
     answer = interrupt({"type": "engineer_pick", "report_id": s["report"]["report_id"],
                         "why": s["why"], "options": s.get("options")})
-    pick = answer.get("pick")
+    pick, by = answer.get("pick"), answer.get("by")
     if pick is None:
-        return {"engineer_pick": None}
+        return {"engineer_pick": None, "engineer_by": by}
     option = TroubleshootOptions.model_validate(s["options"]).options[pick]
     basis = "Engineer's chosen option (UNVERIFIED, use source engineer_option):\n" + option.model_dump_json(indent=1)
-    return {"engineer_pick": pick, "basis": basis, "source_wo_id": None}
+    return {"engineer_pick": pick, "engineer_by": by, "basis": basis, "source_wo_id": None}
 
 
 # --- Nodes: step 5 ---------------------------------------------------------------
@@ -343,11 +344,14 @@ def review_node(s: TriageState, agents, config: RunnableConfig) -> dict:
         else {"type": answer["type"]}
     agent, ctx, cfg = draft_setup(s, agents, config)
     drafts = s.get("drafts", []) + [s["pending_draft"]]
-    decisions = s.get("decisions", []) + [decision | {"round": rnd}]
-    up = {"drafts": [s["pending_draft"]], "decisions": [decision | {"round": rnd}], "pending_draft": None}
+    record = decision | {"round": rnd} | ({"by": answer["by"]} if answer.get("by") else {})  # who decided
+    decisions = s.get("decisions", []) + [record]
+    up = {"drafts": [s["pending_draft"]], "decisions": [record], "pending_draft": None}
     note = decision.get("message") or ""
     if decision["type"] == "reject" and attempt >= 2:
         return up | back_to_engineer(s, agent, cfg, f"Supervisor rejected the draft twice ({note})")
+    if decision["type"] == "approve":
+        ctx.approved_call_id = pending_save_id(agent, cfg)  # the save tool refuses any other call
     result = agent.invoke(Command(resume={"decisions": [decision]}), cfg, context=ctx)
     if decision["type"] == "reject" and "__interrupt__" not in result and not ended(result):
         # The agent stopped without a new draft: send it the note as an instruction to redraft
@@ -370,6 +374,13 @@ def back_to_engineer(s, agent, cfg, reason: str) -> dict:
     return msgs | {"outcome": "engineer", "round": rnd + 1, "back_to_options": True,
                    "options": None, "engineer_pick": None,
                    "why": f"{reason}, so an engineer gets 3 new options that take the notes into account."}
+
+
+def pending_save_id(agent, cfg) -> str | None:
+    """The tool call id of the save_work_order call paused for the supervisor."""
+    msgs = agent.get_state(cfg).values.get("messages", [])
+    last = next((m for m in reversed(msgs) if getattr(m, "tool_calls", None)), None)
+    return next((c["id"] for c in (last.tool_calls if last else []) if c["name"] == "save_work_order"), None)
 
 
 def ended(result) -> bool:

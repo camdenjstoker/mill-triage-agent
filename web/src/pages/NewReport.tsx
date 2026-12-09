@@ -3,6 +3,7 @@ import { useState } from 'react'
 import { useNavigate } from 'react-router'
 import type { Mill } from '../api'
 import { MILLS, api } from '../api'
+import { useUser } from '../session'
 import { Card, ErrorNote, Spinner, button, cx, input } from '../ui'
 
 // Real reports from the golden set, to try the agent on in one click.
@@ -21,7 +22,7 @@ export default function NewReport() {
   const navigate = useNavigate()
   const qc = useQueryClient()
   const assets = useQuery({ queryKey: ['assets'], queryFn: api.assets, staleTime: Infinity })
-  const [reporter, setReporter] = useState('')
+  const user = useUser()
   const [mill, setMill] = useState<Mill>('sawmill')
   const [assetId, setAssetId] = useState('')
   const [description, setDescription] = useState('')
@@ -54,7 +55,6 @@ export default function NewReport() {
             className="rounded-full border border-line bg-surface px-3 py-1.5 hover:bg-subtle"
             onClick={() => {
               setMill(ex.mill); setAssetId(ex.asset_id); setDescription(ex.description); setUrgent(ex.urgent)
-              setReporter((r) => r || 'Demo user (A shift)')
             }}
           >
             {ex.label}
@@ -67,13 +67,10 @@ export default function NewReport() {
           className="flex flex-col gap-5"
           onSubmit={(e) => {
             e.preventDefault()
-            submit.mutate({ reporter, mill, asset_id: assetId, description, reporter_says_urgent: urgent })
+            submit.mutate({ mill, asset_id: assetId, description, reporter_says_urgent: urgent })  // reporter: the signed-in user
           }}
         >
-          <div className="flex flex-col gap-1.5">
-            <label htmlFor="reporter" className="text-sm font-semibold">Your name and shift</label>
-            <input id="reporter" className={input} required maxLength={80} placeholder="e.g. Dana M. (A shift)" value={reporter} onChange={(e) => setReporter(e.target.value)} />
-          </div>
+          <div className="text-sm text-muted">Reporting as <span className="font-semibold text-fg">{user?.name}</span> ({user?.role_label})</div>
 
           <fieldset className="m-0 flex flex-col gap-1.5 border-0 p-0">
             <legend className="mb-1.5 text-sm font-semibold">Mill</legend>
