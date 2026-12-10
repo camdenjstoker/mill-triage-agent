@@ -22,9 +22,9 @@ const noWheel = (e: React.WheelEvent<HTMLInputElement>) => e.currentTarget.blur(
 const th = 'border-b border-line-muted px-3 py-2.5 text-left text-xs font-semibold text-muted'
 const td = 'border-b border-line-muted px-3 py-2.5 align-top'
 
-function Section({ title, note, children }: { title: string; note?: string; children: React.ReactNode }) {
+function Section({ id, title, note, children }: { id?: string; title: string; note?: string; children: React.ReactNode }) {
   return (
-    <Card className="flex flex-col gap-3 p-5">
+    <Card id={id} className="flex scroll-mt-4 flex-col gap-3 p-5">
       <div>
         <h2 className="m-0 text-base font-semibold">{title}</h2>
         {note && <p className="mt-0.5 mb-0 text-xs text-muted">{note}</p>}
@@ -128,13 +128,14 @@ function CloseOutForm({ wo }: { wo: WorkOrderDetail }) {
       qc.invalidateQueries({ queryKey: ['runs'] })
       qc.invalidateQueries({ queryKey: ['run'] })
       qc.invalidateQueries({ queryKey: ['past-fixes'] })
+      window.scrollTo(0, 0)  // the summary is the first section now
     },
   })
   const badLine = lines.some((l) => !(Number(l.qty) > 0) || (l.unit_cost.trim() !== '' && !(Number(l.unit_cost) >= 0)))
   const available = (catalog.data ?? []).filter((p) => !lines.some((l) => l.part_id === p.part_id))
 
   return (
-    <Section title="Close out" note="Add a note, or just tick that the plan was finished. The agent writes the summary and adds it to Past fixes.">
+    <Section id="close-out" title="Close out" note="Add a note, or just tick that the plan was finished. The agent writes the summary and adds it to Past fixes.">
       <form className="flex flex-col gap-5" onSubmit={(e) => { e.preventDefault(); close.mutate() }}>
         {hasPlan ? (
           <label className={cx('flex cursor-pointer items-start gap-3 rounded-lg border p-4', planDone ? 'border-accent bg-accent-bg/40' : 'border-line hover:border-accent/60')}>
@@ -247,14 +248,15 @@ function CloseOutForm({ wo }: { wo: WorkOrderDetail }) {
 export default function WorkOrderPage() {
   const { id = '' } = useParams()
   const user = useUser()
+  const mayClose = can(user, 'close_work_order')
   const q = useQuery({ queryKey: ['work-order', id], queryFn: () => api.workOrder(id) })
   const wo = q.data
 
   return (
     <div className="flex flex-col gap-5">
       <div className="text-sm text-muted">
-        <Link to={wo?.status === 'closed' ? '/past-fixes' : '/work-orders'} className="text-accent hover:underline">
-          {wo?.status === 'closed' ? 'Past fixes' : 'Open work orders'}
+        <Link to={wo?.status === 'closed' ? '/work-orders?status=closed' : '/work-orders'} className="text-accent hover:underline">
+          {wo?.status === 'closed' ? 'Closed work orders' : 'Open work orders'}
         </Link> / <span className="font-mono">{id}</span>
       </div>
       <ErrorNote error={q.error} />
@@ -270,10 +272,32 @@ export default function WorkOrderPage() {
             </div>
             <h1 className="m-0 text-2xl font-semibold">{wo.title ?? wo.symptom}</h1>
             <p className="m-0 text-sm text-muted">{wo.asset.name} · {wo.asset.area} · {MILLS[wo.asset.mill]}</p>
+            {wo.status !== 'closed' && (mayClose
+              ? <div><button type="button" className={button.go} onClick={() => {
+                  document.getElementById('close-out')?.scrollIntoView({ behavior: 'smooth' })
+                  document.getElementById('notes')?.focus({ preventScroll: true })
+                }}>Close out this order</button></div>
+              : <p className="m-0 text-sm">You're signed in as {user?.role_label}. To close this order, switch to Maintenance crew or Supervisor.</p>)}
           </header>
 
           <div className="flex flex-wrap items-start gap-5">
             <div className="flex min-w-0 flex-[999_1_560px] flex-col gap-5">
+              {wo.closeout && (
+                <Section title="Close-out summary" note={[wo.closeout.closed_by && `Closed by ${wo.closeout.closed_by}`, wo.closeout.closed_at].filter(Boolean).join(' · ')}>
+                  <div className="flex flex-col gap-2 text-sm">
+                    {wo.closeout.root_cause && <div><span className="text-muted">Root cause:</span> {wo.closeout.root_cause}</div>}
+                    {wo.closeout.fix && <div><span className="text-muted">What was done:</span> {wo.closeout.fix}</div>}
+                    {wo.closeout.hours != null && <div><span className="text-muted">Labour:</span> {wo.closeout.hours} h</div>}
+                    {wo.closeout.notes && (
+                      <details className="text-sm">
+                        <summary className="cursor-pointer text-accent">The crew's own notes</summary>
+                        <p className="mt-2 mb-0 whitespace-pre-wrap text-muted">{wo.closeout.notes}</p>
+                      </details>
+                    )}
+                  </div>
+                </Section>
+              )}
+
               <Section title="The problem">
                 <p className="m-0 text-sm">{wo.symptom}</p>
                 {wo.report?.description && wo.report.description !== wo.symptom && (
@@ -301,25 +325,7 @@ export default function WorkOrderPage() {
                 <PartsTable wo={wo} />
               </Section>
 
-              {wo.closeout && (
-                <Section title="Close-out" note={[wo.closeout.closed_by && `Closed by ${wo.closeout.closed_by}`, wo.closeout.closed_at].filter(Boolean).join(' · ')}>
-                  <div className="flex flex-col gap-2 text-sm">
-                    {wo.closeout.root_cause && <div><span className="text-muted">Root cause:</span> {wo.closeout.root_cause}</div>}
-                    {wo.closeout.fix && <div><span className="text-muted">What was done:</span> {wo.closeout.fix}</div>}
-                    {wo.closeout.hours != null && <div><span className="text-muted">Labour:</span> {wo.closeout.hours} h</div>}
-                    {wo.closeout.notes && (
-                      <details className="text-sm">
-                        <summary className="cursor-pointer text-accent">The crew's own notes</summary>
-                        <p className="mt-2 mb-0 whitespace-pre-wrap text-muted">{wo.closeout.notes}</p>
-                      </details>
-                    )}
-                  </div>
-                </Section>
-              )}
-
-              {wo.status !== 'closed' && (can(user, 'close_work_order')
-                ? <CloseOutForm key={wo.wo_id} wo={wo} />
-                : <Card className="p-5 text-sm text-muted">The crew or a supervisor closes this out when the work is done.</Card>)}
+              {wo.status !== 'closed' && mayClose && <CloseOutForm key={wo.wo_id} wo={wo} />}
             </div>
 
             <div className="flex flex-[1_1_280px] flex-col gap-5">

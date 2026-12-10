@@ -388,15 +388,8 @@ export default function RunPage() {
         <div className="text-right text-[13px] text-muted">Run <span className="font-mono text-fg">{r.thread_id}</span></div>
       </header>
 
-      <div className="flex flex-wrap items-start gap-6">
-        <section aria-label="What the agent did" className="flex max-w-[420px] flex-[1_1_340px] flex-col gap-3.5">
-          <h2 className="m-0 text-base font-semibold">What the agent did</h2>
-          <Timeline run={r} />
-          {s.match_wo_id && <PastFixCard woId={s.match_wo_id} mill={r.mill} />}
-          {showTrace && <Trace trace={r.trace} tokens={r.tokens} />}
-        </section>
-
-        <section aria-label="Next step" className="min-w-0 flex-[999_1_560px]">
+      <div className="grid items-start gap-6 xl:grid-cols-[minmax(0,420px)_minmax(0,1fr)]">
+        <section aria-label="Next step" className="min-w-0 xl:order-last">
           {r.status === 'error' && <ErrorNote error={new Error(r.error ?? 'The run failed')} />}
           {isBusy(r.status) && (
             <Card className="flex items-center gap-3 p-6 text-sm text-muted">
@@ -411,6 +404,13 @@ export default function RunPage() {
             <WaitingOn who="an engineer" action="engineer_pick"><Pick run={r} options={w.options?.options ?? []} /></WaitingOn>
           )}
           {r.status === 'done' && <Outcome run={r} />}
+        </section>
+
+        <section aria-label="What the agent did" className="flex max-w-[420px] min-w-0 flex-col gap-3.5">
+          <h2 className="m-0 text-base font-semibold">What the agent did</h2>
+          <Timeline run={r} />
+          {s.match_wo_id && <PastFixCard woId={s.match_wo_id} mill={r.mill} />}
+          {showTrace && <Trace trace={r.trace} tokens={r.tokens} />}
         </section>
       </div>
     </div>

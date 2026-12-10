@@ -278,9 +278,10 @@ def create_app(setup=default_services) -> FastAPI:
         with closing(db.connect()) as conn:
             rows = conn.execute(
                 f"""SELECT w.wo_id, w.asset_id, a.name AS asset_name, a.mill, w.status, w.priority,
-                           w.safety_flag, w.symptom, w.crew_id, w.reported_at, w.closed_at
+                           w.safety_flag, w.symptom, w.crew_id, w.reported_at, w.closed_at,
+                           w.root_cause, w.fix, w.hours, w.closed_by
                     FROM work_orders w JOIN assets a USING (asset_id) WHERE {where}
-                    ORDER BY w.reported_at DESC""").fetchall()
+                    ORDER BY COALESCE(w.closed_at, w.reported_at) DESC""").fetchall()
         return [dict(r) | {"safety_flag": bool(r["safety_flag"])} for r in rows]
 
     def detail(wo_id: str) -> dict:

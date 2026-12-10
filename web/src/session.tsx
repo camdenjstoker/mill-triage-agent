@@ -44,7 +44,7 @@ export const ROLE_INFO: Record<Role, { label: string; blurb: string; sees: strin
   crew: {
     label: 'Maintenance crew', home: '/work-orders',
     blurb: 'Work approved orders and close them out with your notes.',
-    sees: ['Open work orders', 'Close out with crew notes', 'Past fixes'],
+    sees: ['Open work orders', 'Close out with crew notes', 'Closed orders and past fixes'],
   },
   engineer: {
     label: 'Engineer', home: '/?filter=engineer',

@@ -36,8 +36,8 @@ export function Who({ who }: { who: string }) {
   )
 }
 
-export function Card({ children, className }: { children: ReactNode; className?: string }) {
-  return <div className={cx('rounded-lg border border-line bg-surface', className)}>{children}</div>
+export function Card({ children, className, id }: { children: ReactNode; className?: string; id?: string }) {
+  return <div id={id} className={cx('rounded-lg border border-line bg-surface', className)}>{children}</div>
 }
 
 export function Stat({ label, value, note, tone, to, active }:
@@ -119,7 +119,7 @@ export function RunStatus({ run }: { run: RunRow }) {
         <Link to={`/work-orders/${encodeURIComponent(run.wo_id)}`} className={cx('font-semibold hover:underline', run.wo_status === 'closed' ? 'text-muted' : run.outcome === 'paged' ? 'text-danger' : 'text-success')}>
           {run.wo_status === 'closed' ? 'Closed' : run.outcome === 'paged' ? 'Emergency' : 'Approved'} · {run.wo_id}
         </Link>
-        <div className="mt-1 text-xs text-muted">{run.wo_status === 'closed' ? 'In past fixes' : `Sent to ${run.crew_id}`}</div>
+        <div className="mt-1 text-xs text-muted">{run.wo_status === 'closed' ? 'Open it for the summary' : `Sent to ${run.crew_id}`}</div>
       </div>
     )
   const done: Record<string, [string, string, string]> = {

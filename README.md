@@ -182,7 +182,7 @@ cd web && npm install && npm run dev     # terminal 2: http://localhost:5173 (/a
 | Work queue (`/`) | Every run; items that need a person on top; counts of paged, approvals, engineer reviews, routed |
 | New report (`/new`) | The operator's form, with 4 golden-set examples to try in one click |
 | Run (`/runs/:id`) | Each step as it runs (code / AI / you), the past fix it follows, each agent's tool calls, and the action: pick an option (engineer) or approve / reject with a note (supervisor) |
-| Open work orders (`/work-orders`) | Open orders; click one for its detail page |
+| Work orders (`/work-orders`, `?status=closed`) | Open orders, and closed ones with what was done; click one for its detail page. The work queue opens the same page once a report has an order |
 | Work order (`/work-orders/:id`) | The plan, LOTO and permits, parts with storeroom location and price, and the crew's close-out: what was done, hours, parts used (prices editable), other costs and a running total |
 | Past fixes (`/past-fixes`) | Closed orders, searchable the way a reporter would say it |
 | Scorecard (`/scorecard`) | The newest eval results per model, with misses ranked by how often they happen |

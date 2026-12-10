@@ -1,5 +1,5 @@
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
-import { useState } from 'react'
+import { useEffect, useState } from 'react'
 import { Link, Navigate, Outlet, useLocation, useNavigate } from 'react-router'
 import type { RunRow } from './api'
 import { api, isBusy } from './api'
@@ -18,6 +18,7 @@ const NAV: NavDef[] = [
   { to: '/?filter=engineer', label: 'Engineer review', roles: ['engineer'], tone: 'bg-accent-bg text-accent-strong',
     count: (r) => r.filter((x) => x.waiting_for === 'engineer_pick').length },
   { to: '/work-orders', label: 'Open work orders', roles: ['crew'] },
+  { to: '/work-orders?status=closed', label: 'Closed work orders', roles: ['crew'] },
   { to: '/', label: 'Work queue', roles: ['crew', 'engineer', 'supervisor', 'admin'], count: (r) => r.length },
   { to: '/?filter=approvals', label: 'Approvals', roles: ['admin'], tone: 'bg-warn-bg text-warn',
     count: (r) => r.filter((x) => x.waiting_for === 'supervisor_review').length },
@@ -26,6 +27,7 @@ const NAV: NavDef[] = [
   { to: '/?filter=paged', label: 'Paged (P1)', roles: ['supervisor', 'admin'] },
   { to: '/?filter=routed', label: 'Routed to a crew', roles: ['crew', 'supervisor', 'admin'] },
   { to: '/work-orders', label: 'Open work orders', roles: ['engineer', 'supervisor', 'admin'] },
+  { to: '/work-orders?status=closed', label: 'Closed work orders', roles: ['engineer', 'supervisor', 'admin'] },
   { to: '/past-fixes', label: 'Past fixes', roles: ['crew', 'engineer', 'supervisor', 'admin'] },
   { to: '/scorecard', label: 'Scorecard', roles: ['engineer', 'supervisor', 'admin'] },
 ]
@@ -42,7 +44,7 @@ export function useRuns() {
 function NavItem({ to, label, count, tone }: { to: string; label: string; count?: number; tone?: string }) {
   // Active when path and ?filter match exactly, so the queue's filters light up their own item
   const loc = useLocation()
-  const active = loc.pathname + loc.search === to || (to !== '/' && !to.includes('?') && loc.pathname.startsWith(to))
+  const active = loc.pathname + loc.search === to || (to !== '/' && !to.includes('?') && !loc.search && loc.pathname.startsWith(to))
   return (
     <Link
       to={to}
@@ -112,6 +114,9 @@ function SignedIn() {
   const runs = useRuns()
   const health = useQuery({ queryKey: ['health'], queryFn: api.health, staleTime: Infinity })
   const list = runs.data ?? []
+  // A new page starts at its top, not where the last one was scrolled to
+  const { pathname } = useLocation()
+  useEffect(() => { window.scrollTo(0, 0) }, [pathname])
   const nav = NAV.filter((n) => n.roles === 'all' || n.roles.includes(user.role))
 
   return (

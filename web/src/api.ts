@@ -110,6 +110,7 @@ export interface Asset { asset_id: string; mill: Mill; area: string; name: strin
 export interface WorkOrder {
   wo_id: string; asset_id: string; asset_name: string; mill: Mill; status: string; priority: Severity
   safety_flag: boolean; symptom: string; crew_id: string; reported_at: string; closed_at: string | null
+  root_cause: string | null; fix: string | null; hours: number | null; closed_by: string | null
 }
 
 export interface Part {

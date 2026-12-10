@@ -43,6 +43,7 @@ export default function PastFixes() {
             <div><span className="text-muted">Symptom:</span> {f.symptom}</div>
             <div><span className="text-muted">Cause:</span> {f.root_cause ?? f.cause}</div>
             <div><span className="text-muted">Fix:</span> {f.fix}</div>
+            <Link to={`/work-orders/${encodeURIComponent(f.wo_id)}`} className="mt-auto pt-1 font-semibold text-accent hover:underline">Open full summary →</Link>
           </Card>
         ))}
       </div>

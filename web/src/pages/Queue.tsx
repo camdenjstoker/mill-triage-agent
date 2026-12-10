@@ -3,7 +3,7 @@ import { Link, useNavigate, useSearchParams } from 'react-router'
 import type { Mill, RunRow } from '../api'
 import { MILLS, isBusy, isRouted } from '../api'
 import { useRuns } from '../Layout'
-import { useUser } from '../session'
+import { can, useUser } from '../session'
 import { Card, ErrorNote, RunStatus, SafetyBadge, SeverityBadge, Spinner, Stat, age, button, cx } from '../ui'
 
 const FILTERS = {
@@ -129,8 +129,9 @@ export default function Queue() {
               </tr>
             )}
             {shown.map((r) => {
-              // In this list the crew wants the order itself; elsewhere, the report
-              const order = filter === 'routed' && r.wo_id ? r.wo_id : null
+              // Once there is an order, open that: it has the plan and the close-out. The report ID still opens the report.
+              const order = r.wo_id
+              const closing = order && r.wo_status !== 'closed' && can(user, 'close_work_order')
               const to = order ? `/work-orders/${encodeURIComponent(order)}` : runLink(r)
               return (
               <tr
@@ -153,7 +154,7 @@ export default function Queue() {
                 <td className="border-b border-line-muted px-3.5 py-3 text-muted">{age(r.created_at)}</td>
                 <td className="border-b border-line-muted px-3.5 py-3 text-right">
                   <Link to={to} aria-label={order ? `Open work order ${order}` : `Open report ${r.report_id}`}
-                    className={cx(button.plain, 'h-8 px-3 text-[13px] no-underline whitespace-nowrap')}>{order ? 'Open order' : 'Open'}</Link>
+                    className={cx(button.plain, 'h-8 px-3 text-[13px] no-underline whitespace-nowrap')}>{closing ? 'Open / close out' : order ? 'Open order' : 'Open'}</Link>
                 </td>
               </tr>
               )

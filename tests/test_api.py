@@ -136,6 +136,8 @@ def test_close_out_and_reset(client):
     r = client.post("/api/work-orders/WO-1045/close", json={"notes": "Cleaned the filter, 1.5 hrs."})
     assert r.status_code == 200 and r.json()["wo_id"] == "WO-1045"
     assert client.post("/api/work-orders/WO-1045/close", json={"notes": "again"}).status_code == 409
+    newest = client.get("/api/work-orders?status=closed").json()[0]  # the closed list shows the summary
+    assert newest["wo_id"] == "WO-1045" and newest["fix"] and newest["closed_by"]
 
     post(client, "/api/reports", FORM)
     assert client.post("/api/demo/reset").json() == {"ok": True}
