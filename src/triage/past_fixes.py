@@ -35,7 +35,7 @@ def closed_orders() -> list[dict]:
             """SELECT w.wo_id, w.asset_id, a.name AS asset_name, a.mill, w.priority,
                       w.symptom, w.root_cause, w.fix, w.hours, w.crew_id, w.closed_at
                FROM work_orders w JOIN assets a USING (asset_id)
-               WHERE w.status = 'closed'"""
+               WHERE w.status = 'closed' ORDER BY w.closed_at DESC"""
         ).fetchall()
         parts = conn.execute("SELECT wo_id, part_id, qty FROM work_order_parts").fetchall()
     by_wo = {}

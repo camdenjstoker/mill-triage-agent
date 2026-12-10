@@ -150,6 +150,24 @@ def test_graph_draws():
         assert node in mermaid
 
 
+def test_readme_diagram_matches_the_graph():
+    """Same arrows between the same steps. Anything past the graph's own nodes is its end."""
+    import re
+    from pathlib import Path
+
+    a = SimpleNamespace(**{k: None for k in ("intake", "classify", "search", "options", "options_safety",
+                                             "draft", "draft_safety")})
+    graph = pipeline.build_graph(a).get_graph()
+    nodes = set(graph.nodes) - {"__start__", "__end__"}
+    real = {(e.source, e.target, e.conditional) for e in graph.edges if e.source in nodes}
+
+    readme = (Path(__file__).parents[1] / "README.md").read_text(encoding="utf-8")
+    diagram = readme.split("```mermaid")[1].split("```")[0]
+    arrows = re.findall(r"^ *(\w+) (-\.->|-->)(?:\|[^|]*\|)? *(\w+)", diagram, re.M)
+    drawn = {(src, dst if dst in nodes else "__end__", arrow == "-.->") for src, arrow, dst in arrows if src in nodes}
+    assert drawn == real
+
+
 def test_out_of_stock_still_goes_to_the_supervisor(tmp_path):
     """A short part does not skip review: the supervisor sees it flagged, approves, and it saves."""
     cp, _ = open_memory(tmp_path / "memory.sqlite")

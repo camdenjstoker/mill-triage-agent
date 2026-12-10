@@ -11,24 +11,81 @@ LangChain build plan (step-by-step instructions, docs links, done-when tests): h
 Built with LangChain v1 `create_agent` (tools, middleware, structured output), joined by a LangGraph `StateGraph` in LangChain's [custom workflow](https://docs.langchain.com/oss/python/langchain/multi-agent/custom-workflow) pattern ([pipeline.py](src/triage/pipeline.py)). Code steps (gates, checks, routing) and agents are nodes; the LLM only does what needs judgment: classify, search, draft, propose. The two waits for a person, the engineer's pick and the supervisor's approval, are graph interrupts, so a run pauses, is saved by the checkpointer, and resumes later from a web request or after a restart.
 
 ```mermaid
-graph TD;
-	start([start]) --> intake;
-	intake -.->|unknown asset| done([end]);
-	intake -.-> classify;
-	classify --> gate;
-	gate -.->|emergency: page / duplicate| done;
-	gate -.-> search;
-	search -.->|good match| draft;
-	search -.->|no match| options;
-	options --> engineer;
-	engineer -.->|picks an option| draft;
-	engineer -.->|writes own plan| done;
-	draft -.-> review;
-	draft -.->|no valid draft / no parts| done;
-	review -.->|reject: redraft with the note| review;
-	review -.->|2nd reject: 3 new options| options;
-	review -.->|approve| done;
+graph TD
+    report([Issue report]) --> intake
+
+    subgraph graph1 [One run: the LangGraph StateGraph in pipeline.py]
+        intake((Intake))
+        classify((Classify<br/>severity))
+        gate{{Safety gate +<br/>emergency check}}
+        search((Search past fixes<br/>+ match check))
+        options((Propose<br/>3 options))
+        engineer[/Engineer<br/>picks/]
+        draft((Draft work order<br/>+ validate))
+        review[/Supervisor<br/>reviews/]
+    end
+
+    intake -.->|unknown asset| unknown([End: not found])
+    intake -.-> classify
+    classify --> gate
+    gate -.->|duplicate| linked([End: linked to open order])
+    gate -.->|emergency| page[/Supervisor paged,<br/>writes the P1 order/]
+    gate -.->|no emergency| search
+    search -.->|good match| draft
+    search -.->|no match| options
+    options --> engineer
+    engineer -.->|picks an option| draft
+    engineer -.->|writes own plan| own([End: with the engineer])
+    draft -.->|valid draft| review
+    draft -.->|no valid draft in 3 tries| failed([End: needs a person])
+    review -.->|1st reject: agent redrafts with the note| review
+    review -.->|2nd reject: 3 new options| options
+    review -.->|still rejected after 2 rounds| own
+    review -.->|approve| route[Save + route to crew]
+
+    page --> route
+    route --> crew[/Crew or supervisor<br/>closes it out/]
+    crew --> closeout((Summarize<br/>the fix))
+    closeout --> pastfixes
+
+    assets[(Asset registry)] --- intake
+    openorders[(Open work orders)] --- intake
+    rules[(Safety rules)] --- gate
+    pastfixes[(Past fixes +<br/>asset history)] --- search
+    parts[(Parts inventory)] --- draft
+    crews[(Crew map)] --- route
+    route --> openorders
+
+    s1>skill: mill_severity] --- classify
+    s2>skills: troubleshoot_3_options,<br/>safety_hazards] --- options
+    s3>skills: work_order_writer,<br/>safety_hazards] --- draft
+    s4>skill: closeout_summary] --- closeout
+
+    classDef agent fill:#E5F4FF,stroke:#006DDD,stroke-width:2px,color:#030710
+    classDef code fill:#FDF3FF,stroke:#7E65AE,stroke-width:2px,color:#504B5F
+    classDef human fill:#FFF1DB,stroke:#B9651B,stroke-width:2px,color:#4A2A08
+    classDef data fill:#E6F4EA,stroke:#2E7D4F,stroke-width:2px,color:#0F3320
+    classDef context fill:#FFFDE7,stroke:#A69B2D,stroke-width:2px,color:#403C10
+    classDef trigger fill:#F6FFDB,stroke:#6E8900,stroke-width:2px,color:#2E3900
+    class intake,classify,search,options,draft,closeout agent
+    class gate,route code
+    class engineer,review,page,crew human
+    class assets,openorders,rules,pastfixes,parts,crews data
+    class s1,s2,s3,s4 context
+    class report,unknown,linked,own,failed trigger
+    style graph1 fill:transparent,stroke:#8A8A8A
 ```
+
+| Shape | Kind | What it means here |
+| --- | --- | --- |
+| Circle, blue | **Agent** | An LLM call (`create_agent`). "+ check" means code checks the answer inside the same node |
+| Hexagon or box, purple | **Code** | Plain Python rules: no LLM decides |
+| Slanted box, orange | **Human** | A person acts. `engineer` and `review` pause the run (graph interrupts); the page and the close-out happen in the web app |
+| Cylinder, green | **Knowledge** | Data the step reads (solid line) or writes (arrow) |
+| Flag, yellow | **Context** | A skill file that code puts in that agent's prompt, only at that step |
+| Rounded, lime | **Start / end** | Where a run starts or stops |
+
+A solid arrow always happens; a dashed arrow happens only if its label is true. The box is one run of the graph; an approved order is saved and routed as the review step finishes. The crew's work and the close-out come later, outside the run, and they close the loop: each closed order becomes knowledge for the next search. `tests/test_graph.py` compares this diagram's arrows with the compiled graph, so the two can't drift apart.
 
 `engineer` and `review` are the interrupts. The draft agent keeps its own thread with `HumanInTheLoopMiddleware`; the review node turns that pause into the graph's interrupt, so code, not the agent, decides what a rejection does: the 1st in a round always gets a redraft with the supervisor's note (if the agent stops without one, code sends the note back as an instruction); the 2nd sends the run back to 3 new options, written with every note so far, for the engineer to pick from, and a fresh draft goes to the supervisor. After 2 trips back, a 2nd reject ends the run with the engineer.
 
@@ -36,14 +93,14 @@ graph TD;
 
 1. **Intake** (code): validate the web form, look up the asset, check for an open duplicate.
 2. **Classify severity** (LLM + `mill_severity` skill): P1–P4 plus a separate safety flag. A ticked "Urgent" box rules out P4.
-3. **Safety gate** (code): safety risk → **Emergency?** check. A true emergency pages the on-call supervisor and stops. Other safety risks continue to the search with their required safety controls attached: a known fix is drafted with the controls first, and no match goes to *Propose 3 options* with the safety skill.
+3. **Safety gate** (code): safety risk → **Emergency?** check. A true emergency pages the on-call supervisor and stops; the supervisor then writes the crew's instructions and sends it as a P1 work order. Other safety risks continue to the search with their required safety controls attached: a known fix is drafted with the controls first, and no match goes to *Propose 3 options* with the safety skill.
 4. **Search past fixes** (LLM + `search_past_fixes`, `get_asset_history`).
 5. **Good match?** (code): match → *Draft work order*. No match → *Propose 3 options* (marked unverified) → engineer review.
 6. **Draft work order** (LLM + `work_order_writer`, `safety_hazards`, `check_parts_inventory`).
-7. **Validate draft** (code): Pydantic schema, crew and parts at the right mill, parts in stock; the agent gets the errors and retries, up to 3 tries. The approval pause only fires for a draft that passes, so a broken draft never reaches the supervisor. A part with no stock sends the draft to a planner instead of letting the model drop the part.
+7. **Validate draft** (code): Pydantic schema, crew and parts at the right mill; the agent gets the errors and retries, up to 3 tries. The approval pause only fires for a draft that passes, so a broken draft never reaches the supervisor. A draft that is only short on stock still goes to the supervisor, flagged, and approving it tells a planner to order the parts.
 8. **Supervisor approves** (human in the loop). A rejection sends the reason back to Draft for a redraft; a 2nd rejection goes back to 3 new options and the engineer, then to a fresh draft.
 9. **Route to crew** (code, crew map) → CMMS queue + company channel. The crew follows the kind of work, not the asset's default crew (a hot motor on a millwright asset goes to electrical), so the LLM picks `crew_id` in the draft and code checks that the crew is in the asset's mill.
-10. **Close-out**: the crew logs what worked, an LLM summarizes it, and it becomes a new past fix.
+10. **Close-out**: the crew (or a supervisor) logs what worked, or just confirms the plan was finished. An LLM summarizes it, and it becomes a new past fix.
 
 ## Agent tools
 
@@ -54,10 +111,10 @@ graph TD;
 | `search_past_fixes` | Top 3 similar past work orders with match scores |
 | `get_asset_history` | Last 10 work orders on this exact machine (repeat failures) |
 | `check_parts_inventory` | Parts on hand and storeroom location |
-| `load_skill` | Loads one skill's instructions when a step needs it |
+| `load_skill` | Loads one skill's instructions. Not given to any agent now: code puts each step's skill in the prompt, because the model skipped the call about once in 30 reports |
 | `save_work_order` | Saves the approved order (pauses for human approval) |
-| `recall_asset_notes` | Lessons saved from earlier conversations about this machine |
-| `save_asset_note` | Saves one short lesson about a machine for future reports |
+| `recall_asset_notes` | Lessons saved from earlier conversations about this machine. Built and tested, not given to an agent yet |
+| `save_asset_note` | Saves one short lesson about a machine for future reports. Built and tested, not given to an agent yet |
 
 ## Memory
 
@@ -66,7 +123,7 @@ Both kinds of memory live in one SQLite file, `data/memory.sqlite` (gitignored),
 | Kind | LangChain piece | Scope | What it holds |
 | --- | --- | --- | --- |
 | Short-term | `SqliteSaver` checkpointer | One run of a report (`thread_id` = `<report ID>:<run>`; the draft agent uses `<thread>:draft`) | The graph's state after every step, plus every message and tool call of the draft conversation. A paused run resumes from it, even after a restart. |
-| Long-term | `SqliteStore` | All reports | Short notes per machine, namespace `("assets", <asset_id>)`, read and written by the agent's memory tools |
+| Long-term | `SqliteStore` | All reports | Short notes per machine, namespace `("assets", <asset_id>)`, for the memory tools (built, not given to an agent yet) |
 
 Read a run with `get_run(thread_id, agents)`: its state and what it is waiting for, if anything. Docs: [Short-term memory](https://docs.langchain.com/oss/python/langchain/short-term-memory), [Long-term memory](https://docs.langchain.com/oss/python/langchain/long-term-memory).
 
@@ -89,9 +146,10 @@ An agent run takes 10–30 s, so a POST queues the work and returns at once; the
 | `GET /api/runs/{thread_id}` | One run: state, steps (done / waiting), each agent's tool calls, tokens |
 | `POST /api/runs/{thread_id}/engineer` | Engineer: `{"pick": 0-2}` or `{"pick": null}` (they write their own plan) |
 | `POST /api/runs/{thread_id}/review` | Supervisor: `{"type": "approve"}` or `{"type": "reject", "message": "..."}` |
+| `POST /api/runs/{thread_id}/emergency-order` | Supervisor: `{"instructions": "..."}` turns a paged P1 into a work order for the crew, once |
 | `GET /api/assets`, `GET /api/work-orders`, `GET /api/past-fixes?q=`, `GET /api/parts?mill=` | Mill data for the forms and lists (parts include storeroom prices) |
 | `GET /api/work-orders/{wo_id}` | One order: machine, crew, approved plan, parts with storeroom and price, cost total, its report, the close-out |
-| `POST /api/work-orders/{wo_id}/close` | Crew: `notes`, optional `hours`, `parts` (`part_id`, `qty`, optional `unit_cost`) and `other_costs` → close-out agent → a new past fix. Parts on the form are the record; leave them out and the agent reads them from the notes |
+| `POST /api/work-orders/{wo_id}/close` | Crew or supervisor: `notes` or `plan_finished` (or both), optional `hours`, `parts` (`part_id`, `qty`, optional `unit_cost`) and `other_costs` → close-out agent → a new past fix. Parts on the form are the record; leave them out and the agent reads them from the notes |
 | `GET /api/scorecard` | The newest eval results per model, from `evals/results/` |
 | `POST /api/demo/reset` | Admin: back to the seed data, rebuild the database and store, delete every run's threads |
 
@@ -102,9 +160,9 @@ Sign-in ([auth.py](src/triage/auth.py)) is a name and one of five roles, behind 
 | Role | Home page | May |
 | --- | --- | --- |
 | Line operations | My reports | Submit reports, follow their own |
-| Maintenance crew | Open work orders | Submit reports, close out orders with crew notes |
+| Maintenance crew | Open work orders | Submit reports, close out any order, P1 to P4, with notes or "plan finished" |
 | Engineer | Engineer review | Pick 1 of 3 options; scorecard |
-| Supervisor | Approvals | Approve / reject drafts; scorecard |
+| Supervisor | Approvals | Approve / reject drafts; send a paged P1 to the crew; close out any order; scorecard |
 | Dev / admin | Work queue | Everything, plus agent traces and demo reset |
 
 Everyone can read reports, work orders and past fixes. A work order saves only with a supervisor's approval: besides the approval pause, the save tool refuses any call except the one the supervisor approved (`approved_call_id`, set by code). For production, swap `auth.py`'s sign-in for the mill's SSO and keep the roles table.

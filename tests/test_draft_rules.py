@@ -79,5 +79,12 @@ def test_save_inserts_an_approved_order_with_parts():
 def test_route_uses_the_drafts_crew():
     report = Report(report_id="T-1", submitted_at="2026-12-01T06:00:00", reporter="t", mill="pulp_paper",
                     area="Bleach Plant", asset_id="BLEACH-CLO2-01", description="motor hot")
-    route = route_and_notify("WO-1046", draft(crew_id="PP-EL"), report)
+    route = route_and_notify("WO-1046", "Title", "PP-EL", report)
     assert route["crew_id"] == "PP-EL" and route["cmms_queue"]
+
+
+def test_short_trigger_words_must_start_a_word():
+    from triage.rules import has_trigger
+
+    assert has_trigger("the mcc is arcing", "arc") and has_trigger("driveshaft noise", "shaft")
+    assert not has_trigger("oil sprayed on marco", "arc")

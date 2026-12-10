@@ -10,7 +10,7 @@ from test_graph import Stub, agents as fake_agents, save_call
 from triage import db, past_fixes
 from triage.api import Services, create_app
 from triage.memory import open_memory
-from triage.models import CloseoutSummary
+from triage.models import CloseoutSummary, Triage
 
 FORM = dict(reporter="Test (A shift)", mill="sawmill", asset_id="SM-HYD-01",
             description="Central hydraulic pump whining louder than normal.")
@@ -239,3 +239,43 @@ def test_work_order_detail_and_priced_close_out(client):
 
     bad = client.post("/api/work-orders/WO-1044/close", json={"notes": "x", "parts": [{"part_id": "SM-HYD-PMP", "qty": 1}]})
     assert bad.status_code == 409 and "other mill" in bad.json()["detail"]
+
+
+def test_paged_p1_goes_to_the_crew_and_closes(client):
+    client.services.agents.classify = Stub(Triage(
+        severity="P1", safety_flag=True, category="hydraulic", reason="oil hit someone", confidence="high"))
+    tid = post(client, "/api/reports", FORM).json()["thread_id"]
+    run = client.get(f"/api/runs/{tid}").json()
+    assert run["outcome"] == "paged" and run["wo_id"] is None
+    url, body = f"/api/runs/{tid}/emergency-order", {"instructions": "Isolate the unit\nReplace the burst hose"}
+
+    client.headers.update(sign_in(client, "crew", "Kim"))
+    assert client.post(url, json=body).status_code == 403  # only a supervisor sends it
+    client.headers.update(sign_in(client, "supervisor", "Sam"))
+    sent = client.post(url, json=body)
+    assert sent.status_code == 200, sent.text
+    assert sent.json()["outcome"] == "paged" and sent.json()["wo_status"] == "approved"
+    assert client.post(url, json=body).status_code == 409  # once
+
+    wo_id = sent.json()["wo_id"]
+    run = client.get(f"/api/runs/{tid}").json()
+    assert run["status"] == "done" and run["waiting"] is None and run["state"]["route"]["wo_id"] == wo_id
+    wo = client.get(f"/api/work-orders/{wo_id}").json()
+    assert wo["priority"] == "P1" and wo["report"]["thread_id"] == tid
+    assert wo["plan"]["steps"][-2:] == ["Isolate the unit", "Replace the burst hose"]
+    assert wo["plan"]["sent_by"] == "Sam (Supervisor)"
+
+    # The supervisor can close it too, without notes
+    client.services.closeout_agent = Stub(CloseoutSummary(
+        symptom="Burst hose", root_cause="Not recorded", fix="Replaced the hose", parts=[], hours=1))
+    close = f"/api/work-orders/{wo_id}/close"
+    assert client.post(close, json={}).status_code == 422
+    assert client.post(close, json={"plan_finished": True, "hours": 3}).status_code == 200
+    assert client.get(f"/api/runs/{tid}").json()["wo_status"] == "closed"
+    history = client.get("/api/past-fixes").json()
+    assert history[0]["wo_id"] == wo_id and history[0]["hours"] == 3  # newest first
+
+
+def test_only_a_page_becomes_an_emergency_order(client):
+    tid = post(client, "/api/reports", FORM).json()["thread_id"]  # waits for the engineer
+    assert client.post(f"/api/runs/{tid}/emergency-order", json={"instructions": "go"}).status_code == 409

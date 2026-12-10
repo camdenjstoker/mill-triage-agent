@@ -233,7 +233,44 @@ function Pick({ run, options }: { run: RunView; options: Option[] }) {
   )
 }
 
+/** A paged P1 has no work order until a supervisor says what to do and sends it. */
+function SendEmergency({ run }: { run: RunView }) {
+  const qc = useQueryClient()
+  const [text, setText] = useState('')
+  const controls = run.state.gate?.rules.map((r) => r.required_controls) ?? []
+  const send = useMutation({
+    mutationFn: () => api.sendEmergency(run.thread_id, text),
+    onSuccess: () => {
+      qc.invalidateQueries({ queryKey: ['run', run.thread_id] })
+      qc.invalidateQueries({ queryKey: ['runs'] })
+      qc.invalidateQueries({ queryKey: ['work-orders'] })
+    },
+  })
+  return (
+    <Card className="p-5">
+      <form className="flex flex-col gap-3" onSubmit={(e) => { e.preventDefault(); send.mutate() }}>
+        <div>
+          <h2 className="m-0 text-base font-semibold">Send to the crew</h2>
+          <p className="mt-1 mb-0 text-sm text-muted">Makes a P1 work order for {run.state.asset?.default_crew_id ?? "the machine's crew"}, so they can open it and close it out. No AI writes this one.</p>
+        </div>
+        {controls.length > 0 && (
+          <div className="rounded-md bg-danger-bg px-3 py-2 text-sm text-danger">
+            <div className="font-semibold">Safety controls, added as the first steps</div>
+            <ul className="m-0 list-disc pl-5">{controls.map((c) => <li key={c}>{c}</li>)}</ul>
+          </div>
+        )}
+        <label htmlFor="instructions" className="text-sm font-semibold">What should the crew do?</label>
+        <textarea id="instructions" rows={4} required maxLength={2000} className={cx(input, 'resize-y')} value={text} onChange={(e) => setText(e.target.value)}
+          placeholder="One step per line" />
+        <ErrorNote error={send.error} />
+        <div><button type="submit" className={button.go} disabled={send.isPending || !text.trim()}>{send.isPending && <Spinner />}Send P1 work order</button></div>
+      </form>
+    </Card>
+  )
+}
+
 function Outcome({ run }: { run: RunView }) {
+  const user = useUser()
   const s = run.state
   const last = s.drafts?.[s.drafts.length - 1]
   return (
@@ -246,7 +283,13 @@ function Outcome({ run }: { run: RunView }) {
           <div className="mt-2 font-semibold text-attention">Parts for a planner to order: {s.why.split('parts to order: ')[1]}</div>
         )}
         {run.why && !s.page && !s.route && <div className="mt-2 text-muted">{run.why}</div>}
+        {run.wo_id && (
+          <Link to={`/work-orders/${encodeURIComponent(run.wo_id)}`} className={cx(button.primary, 'mt-4 no-underline')}>
+            {run.wo_status !== 'closed' && can(user, 'close_work_order') ? `Open / close out ${run.wo_id}` : `Open ${run.wo_id}`}
+          </Link>
+        )}
       </Card>
+      {run.outcome === 'paged' && !run.wo_id && can(user, 'review') && <SendEmergency run={run} />}
       {last && <Card className="p-5"><DraftBody draft={last} controls={s.safety_controls ?? []} /></Card>}
     </div>
   )

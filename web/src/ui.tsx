@@ -113,9 +113,17 @@ export function RunStatus({ run }: { run: RunRow }) {
         <div className="mt-1 text-xs text-muted">No past fix · unverified</div>
       </div>
     )
+  if (run.wo_id)
+    return (
+      <div>
+        <Link to={`/work-orders/${encodeURIComponent(run.wo_id)}`} className={cx('font-semibold hover:underline', run.wo_status === 'closed' ? 'text-muted' : run.outcome === 'paged' ? 'text-danger' : 'text-success')}>
+          {run.wo_status === 'closed' ? 'Closed' : run.outcome === 'paged' ? 'Emergency' : 'Approved'} · {run.wo_id}
+        </Link>
+        <div className="mt-1 text-xs text-muted">{run.wo_status === 'closed' ? 'In past fixes' : `Sent to ${run.crew_id}`}</div>
+      </div>
+    )
   const done: Record<string, [string, string, string]> = {
-    paged: ['Paged on-call supervisor', 'text-danger', 'Emergency: stopped here'],
-    approved: [`Approved · ${run.wo_id}`, 'text-success', `Sent to ${run.crew_id}`],
+    paged: ['Paged on-call supervisor', 'text-danger', can(user, 'review') ? 'Open to send it to the crew' : 'Not sent to a crew yet'],
     duplicate: ['Duplicate', 'text-muted', 'Linked to the open order'],
     not_found: ['Unknown asset', 'text-muted', 'Stopped at intake'],
     engineer: ['With the engineer', 'text-accent-strong', 'Writing their own plan'],

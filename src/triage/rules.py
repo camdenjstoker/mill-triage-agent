@@ -73,13 +73,21 @@ def load_safety_rules() -> list[dict]:
         return list(csv.DictReader(f))
 
 
+def has_trigger(text: str, word: str) -> bool:
+    """Anywhere in the text, so "driveshaft" hits "shaft". Short words must start a
+    word: "arc" is arcing, not Marco."""
+    if len(word) > 3:
+        return word in text
+    return re.search(rf"\b{re.escape(word)}", text) is not None
+
+
 def matching_safety_rules(report: Report) -> list[dict]:
     """Safety rules for this mill whose trigger words appear in the description."""
     text = report.description.lower()
     return [
         rule for rule in load_safety_rules()
         if rule["mill"] in (report.mill, "both")
-        and any(w.strip().lower() in text for w in rule["trigger_words"].split(";") if w.strip())
+        and any(has_trigger(text, w.strip().lower()) for w in rule["trigger_words"].split(";") if w.strip())
     ]
 
 
@@ -224,29 +232,46 @@ def draft_ready_for_supervisor(request) -> bool:
     return not errors
 
 
-def save_approved(draft: WorkOrderDraft, ctx) -> str:
-    """Insert an approved work order and its parts. Runs only after the supervisor approves."""
+def insert_order(*, asset_id, priority, safety_flag, symptom, crew_id, reported_at, report_id, title, plan, parts=()) -> str:
     with closing(db.connect()) as conn, conn:
         n = conn.execute("SELECT MAX(CAST(SUBSTR(wo_id, 4) AS INTEGER)) FROM work_orders").fetchone()[0]
         wo_id = f"WO-{(n or 1000) + 1}"
-        plan = draft.model_dump(include={"likely_cause", "steps", "loto_required", "permits", "est_hours"}, mode="json")
         conn.execute(
             """INSERT INTO work_orders (wo_id, asset_id, status, priority, safety_flag, symptom,
                                         crew_id, reported_at, report_id, title, plan)
                VALUES (?, ?, 'approved', ?, ?, ?, ?, ?, ?, ?, ?)""",
-            (wo_id, ctx.asset_id, ctx.priority, int(ctx.safety_flag), draft.problem, draft.crew_id, ctx.reported_at,
-             ctx.report_id, draft.title, json.dumps(plan)),
+            (wo_id, asset_id, priority, int(safety_flag), symptom, crew_id, reported_at, report_id, title,
+             json.dumps(plan)),
         )
         conn.executemany("INSERT INTO work_order_parts (wo_id, part_id, qty) VALUES (?, ?, ?)",
-                         [(wo_id, p.part_id, p.qty) for p in draft.parts])
+                         [(wo_id, p.part_id, p.qty) for p in parts])
     return wo_id
 
 
-def route_and_notify(wo_id: str, draft: WorkOrderDraft, report: Report) -> dict:
+def save_approved(draft: WorkOrderDraft, ctx) -> str:
+    """Insert an approved work order and its parts. Runs only after the supervisor approves."""
+    plan = draft.model_dump(include={"likely_cause", "steps", "loto_required", "permits", "est_hours"}, mode="json")
+    return insert_order(asset_id=ctx.asset_id, priority=ctx.priority, safety_flag=ctx.safety_flag,
+                        symptom=draft.problem, crew_id=draft.crew_id, reported_at=ctx.reported_at,
+                        report_id=ctx.report_id, title=draft.title, plan=plan, parts=draft.parts)
+
+
+def save_emergency(report: Report, asset: dict, controls: list[str], instructions: str, sent_by: str) -> str:
+    """A paged P1 as a work order, written by the supervisor who sends it: the
+    matched safety rules' controls first, then their instructions, a step a line."""
+    steps = controls + [line.strip() for line in instructions.splitlines() if line.strip()]
+    plan = {"likely_cause": "", "steps": steps, "loto_required": True, "permits": [], "est_hours": None,
+            "sent_by": sent_by}
+    return insert_order(asset_id=report.asset_id, priority="P1", safety_flag=True, symptom=report.description,
+                        crew_id=asset["default_crew_id"], reported_at=report.submitted_at.isoformat(timespec="minutes"),
+                        report_id=report.report_id, title=f"EMERGENCY: {asset['name']}", plan=plan)
+
+
+def route_and_notify(wo_id: str, title: str, crew_id: str, report: Report) -> dict:
     """Stub: post the approved order to the crew's CMMS queue and channel."""
-    crew = get_crew(draft.crew_id)
-    msg = (f"{wo_id} [{report.report_id}] {draft.title} -> {crew['cmms_queue']} "
+    crew = get_crew(crew_id)
+    msg = (f"{wo_id} [{report.report_id}] {title} -> {crew['cmms_queue']} "
            f"and {crew['channel']}")
     log.info("ROUTE %s", msg)
-    return {"wo_id": wo_id, "crew_id": draft.crew_id, "cmms_queue": crew["cmms_queue"],
+    return {"wo_id": wo_id, "crew_id": crew_id, "cmms_queue": crew["cmms_queue"],
             "channel": crew["channel"], "message": msg}

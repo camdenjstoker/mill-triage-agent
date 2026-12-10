@@ -97,7 +97,11 @@ function CloseOutForm({ wo }: { wo: WorkOrderDetail }) {
   const catalog = useQuery({ queryKey: ['parts', wo.asset.mill], queryFn: () => api.parts(wo.asset.mill), staleTime: 60_000 })
   const byId = useMemo(() => new Map((catalog.data ?? []).map((p) => [p.part_id, p])), [catalog.data])
   const [notes, setNotes] = useState('')
+  const [planDone, setPlanDone] = useState(false)
+  const hasPlan = !!wo.plan?.steps.length
   const [hours, setHours] = useState('')
+  // Nothing to take the hours from: no notes to read and no estimate on the plan
+  const needHours = planDone && !notes.trim() && !wo.plan?.est_hours && !hours
   // Start from the planned parts: the crew fixes the quantities to what they used.
   const [lines, setLines] = useState<Line[]>(wo.parts.map((p) => ({ part_id: p.part_id, qty: String(p.qty), unit_cost: '' })))
   const [extras, setExtras] = useState<Extra[]>([])
@@ -112,14 +116,17 @@ function CloseOutForm({ wo }: { wo: WorkOrderDetail }) {
   const close = useMutation({
     mutationFn: () => api.closeOut(wo.wo_id, {
       notes,
+      plan_finished: planDone,
       hours: hours ? Number(hours) : null,
       // No lines = let the close-out agent pick the parts out of the notes.
-      parts: lines.length ? lines.map((l) => ({ part_id: l.part_id, qty: Number(l.qty), unit_cost: l.unit_cost.trim() === '' ? null : Number(l.unit_cost) })) : null,
+      parts: lines.length ? lines.map((l) => ({ part_id: l.part_id, qty: Number(l.qty), unit_cost: l.unit_cost.trim() === '' ? null : Number(l.unit_cost) })) : notes.trim() ? null : [],
       other_costs: extras.filter((e) => e.description.trim()).map((e) => ({ description: e.description.trim(), amount: Number(e.amount) || 0 })),
     }),
     onSuccess: () => {
       qc.invalidateQueries({ queryKey: ['work-order', wo.wo_id] })
       qc.invalidateQueries({ queryKey: ['work-orders'] })
+      qc.invalidateQueries({ queryKey: ['runs'] })
+      qc.invalidateQueries({ queryKey: ['run'] })
       qc.invalidateQueries({ queryKey: ['past-fixes'] })
     },
   })
@@ -127,17 +134,26 @@ function CloseOutForm({ wo }: { wo: WorkOrderDetail }) {
   const available = (catalog.data ?? []).filter((p) => !lines.some((l) => l.part_id === p.part_id))
 
   return (
-    <Section title="Close out" note="Tell us what was done. The close-out agent turns it into a past fix the next search can find.">
+    <Section title="Close out" note="Add a note, or just tick that the plan was finished. The agent writes the summary and adds it to Past fixes.">
       <form className="flex flex-col gap-5" onSubmit={(e) => { e.preventDefault(); close.mutate() }}>
+        {hasPlan ? (
+          <label className={cx('flex cursor-pointer items-start gap-3 rounded-lg border p-4', planDone ? 'border-accent bg-accent-bg/40' : 'border-line hover:border-accent/60')}>
+            <input type="checkbox" className="mt-0.5 size-4 accent-accent" checked={planDone} onChange={(e) => setPlanDone(e.target.checked)} />
+            <span className="text-sm"><span className="font-semibold">The plan was finished as written</span>
+              <span className="block text-muted">Notes are optional. Add one if you found or did something different.</span></span>
+          </label>
+        ) : <p className="m-0 text-sm text-muted">This order has no saved plan, so add a short note on what was done.</p>}
+
         <div className="flex flex-col gap-1.5">
-          <label htmlFor="notes" className="text-sm font-semibold">What was done</label>
-          <textarea id="notes" rows={5} required maxLength={4000} className={cx(input, 'resize-y')} value={notes} onChange={(e) => setNotes(e.target.value)}
+          <label htmlFor="notes" className="text-sm font-semibold">What was done {planDone && <span className="font-normal text-muted">(optional)</span>}</label>
+          <textarea id="notes" rows={planDone ? 3 : 5} required={!planDone} maxLength={4000} className={cx(input, 'resize-y')} value={notes} onChange={(e) => setNotes(e.target.value)}
             placeholder="What you found, what you did, what worked. e.g. Inboard bearing was spalled, oil line plugged. Replaced bearing, flushed the line, checked flow at 0.5 L/min." />
         </div>
 
         <div className="flex max-w-xs flex-col gap-1.5">
           <label htmlFor="hours" className="text-sm font-semibold">Labour hours <span className="font-normal text-muted">(all techs together)</span></label>
-          <input id="hours" type="number" onWheel={noWheel} min="0.25" step="0.25" inputMode="decimal" className={input} value={hours} onChange={(e) => setHours(e.target.value)} placeholder="e.g. 6" />
+          <input id="hours" type="number" onWheel={noWheel} min="0.25" step="0.25" inputMode="decimal" className={input} value={hours} onChange={(e) => setHours(e.target.value)} placeholder={planDone && wo.plan?.est_hours ? `${wo.plan.est_hours} (plan estimate)` : 'e.g. 6'} />
+          {needHours && <span className="text-xs text-warn">This plan has no estimate, so enter the hours.</span>}
         </div>
 
         <fieldset className="m-0 flex flex-col gap-2 border-0 p-0">
@@ -181,7 +197,7 @@ function CloseOutForm({ wo }: { wo: WorkOrderDetail }) {
               </table>
             </div>
           )}
-          {!lines.length && <p className="m-0 rounded-md bg-subtle px-3 py-2 text-xs text-muted">No parts listed. The agent will pick any parts out of your notes, or record none.</p>}
+          {!lines.length && <p className="m-0 rounded-md bg-subtle px-3 py-2 text-xs text-muted">{notes.trim() || !planDone ? 'No parts listed. The agent will pick any parts out of your notes, or record none.' : 'No parts will be recorded.'}</p>}
           <div className="flex flex-wrap items-center gap-2">
             <label htmlFor="add-part" className="sr-only">Add a part</label>
             <select id="add-part" className={cx(input, 'w-auto max-w-full')} value={adding} onChange={(e) => setAdding(e.target.value)} disabled={catalog.isPending}>
@@ -218,7 +234,7 @@ function CloseOutForm({ wo }: { wo: WorkOrderDetail }) {
 
         <ErrorNote error={close.error} />
         <div className="flex flex-wrap items-center gap-3">
-          <button type="submit" className={button.go} disabled={close.isPending || !notes.trim() || badLine}>
+          <button type="submit" className={button.go} disabled={close.isPending || (!notes.trim() && !planDone) || needHours || badLine}>
             {close.isPending && <Spinner />}{close.isPending ? 'Writing the past fix…' : 'Close work order'}
           </button>
           <span className="text-xs text-muted">Takes a few seconds: the agent writes the record.</span>
@@ -269,14 +285,14 @@ export default function WorkOrderPage() {
               </Section>
 
               {wo.plan && (
-                <Section title="The plan" note={`Approved by a supervisor. Estimated ${wo.plan.est_hours} h.`}>
+                <Section title="The plan" note={[wo.plan.sent_by ? `Sent by ${wo.plan.sent_by}.` : 'Approved by a supervisor.', wo.plan.est_hours && `Estimated ${wo.plan.est_hours} h.`].filter(Boolean).join(' ')}>
                   {(wo.plan.loto_required || wo.plan.permits.length > 0) && (
                     <div className="flex flex-wrap gap-2 rounded-md bg-danger-bg px-3 py-2 text-sm font-semibold text-danger">
                       {wo.plan.loto_required && <span>Lockout / tagout required</span>}
                       {wo.plan.permits.length > 0 && <span>Permits: {wo.plan.permits.join(', ')}</span>}
                     </div>
                   )}
-                  <ol className="m-0 flex flex-col gap-1.5 pl-5 text-sm">{wo.plan.steps.map((s, i) => <li key={i}>{s}</li>)}</ol>
+                  <ol className="m-0 flex list-decimal flex-col gap-1.5 pl-5 text-sm">{wo.plan.steps.map((s, i) => <li key={i}>{s}</li>)}</ol>
                 </Section>
               )}
 
@@ -303,7 +319,7 @@ export default function WorkOrderPage() {
 
               {wo.status !== 'closed' && (can(user, 'close_work_order')
                 ? <CloseOutForm key={wo.wo_id} wo={wo} />
-                : <Card className="p-5 text-sm text-muted">The maintenance crew closes this out when the work is done.</Card>)}
+                : <Card className="p-5 text-sm text-muted">The crew or a supervisor closes this out when the work is done.</Card>)}
             </div>
 
             <div className="flex flex-[1_1_280px] flex-col gap-5">

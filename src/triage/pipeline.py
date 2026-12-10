@@ -54,7 +54,7 @@ from triage.models import Report, Triage, TroubleshootOptions, WorkOrderDraft
 from triage.past_fixes import asset_history, closed_orders, search
 from triage.rules import (GateResult, IntakeResult, apply_urgent_rule, emergency_check,
                           engineer_review, intake, match_check, page_supervisor, route_and_notify,
-                          safety_gate)
+                          safety_gate, save_emergency)
 from triage.tools import DraftContext
 
 ENGINEER_ROUNDS = 2  # times a twice-rejected draft goes back to new options
@@ -403,7 +403,7 @@ def after_draft(s, result, agent, cfg, decisions: list[dict], drafts: list[dict]
     saved = [c for c in tool_out if c.startswith("Saved as ")]
     if saved:
         wo_id = saved[-1].split()[2]
-        route = route_and_notify(wo_id, WorkOrderDraft.model_validate(drafts[-1]), report_of(s))
+        route = route_and_notify(wo_id, drafts[-1]["title"], drafts[-1]["crew_id"], report_of(s))
         why = f"approved as {wo_id}"
         if "PARTS TO ORDER: " in saved[-1]:
             why += "; parts to order: " + saved[-1].split("PARTS TO ORDER: ", 1)[1].split(". A planner")[0]
@@ -464,6 +464,23 @@ def get_run(thread_id: str, agents) -> tuple[dict, dict | None]:
     snap = graph_of(agents).get_state(thread(thread_id))
     waiting = next((i.value for i in snap.interrupts), None)
     return snap.values, waiting
+
+
+def send_emergency(thread_id: str, instructions: str, by: str, agents) -> tuple[dict, None]:
+    """A supervisor turns a paged emergency into a P1 work order for the crew.
+    No agent takes part: the run already ended at the page. Once per report."""
+    s, _ = get_run(thread_id, agents)
+    if s.get("outcome") != "paged":
+        raise ValueError("only a paged emergency can be sent to the crew this way")
+    if s.get("wo_id"):
+        raise ValueError(f"already sent to the crew as {s['wo_id']}")
+    report = report_of(s)
+    controls = [r["required_controls"] for r in s["gate"]["rules"]]
+    wo_id = save_emergency(report, s["asset"], controls, instructions, by)
+    route = route_and_notify(wo_id, f"EMERGENCY: {s['asset']['name']}", s["asset"]["default_crew_id"], report)
+    # as_node="gate": the outcome is still "paged", so the run stays ended
+    graph_of(agents).update_state(thread(thread_id), {"wo_id": wo_id, "route": route}, as_node="gate")
+    return get_run(thread_id, agents)
 
 
 def start_report(data: dict, agents, thread_id: str | None = None,

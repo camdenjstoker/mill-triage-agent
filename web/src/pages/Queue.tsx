@@ -1,7 +1,7 @@
 import { useState } from 'react'
 import { Link, useNavigate, useSearchParams } from 'react-router'
 import type { Mill, RunRow } from '../api'
-import { MILLS, isBusy } from '../api'
+import { MILLS, isBusy, isRouted } from '../api'
 import { useRuns } from '../Layout'
 import { useUser } from '../session'
 import { Card, ErrorNote, RunStatus, SafetyBadge, SeverityBadge, Spinner, Stat, age, button, cx } from '../ui'
@@ -22,7 +22,7 @@ const MATCH: Record<Filter, (r: RunRow, me: string) => boolean> = {
   approvals: (r) => r.waiting_for === 'supervisor_review',
   engineer: (r) => r.waiting_for === 'engineer_pick',
   paged: (r) => r.outcome === 'paged',
-  routed: (r) => r.outcome === 'approved',
+  routed: isRouted,
 }
 
 const BLURB: Record<Filter, string> = {
@@ -30,8 +30,8 @@ const BLURB: Record<Filter, string> = {
   mine: 'Problems you reported, newest first, and what happened to each one.',
   approvals: 'Drafts that passed validation, including redrafts after a reject. Open one to approve or reject it.',
   engineer: 'No past fix matched, or the supervisor rejected a draft twice. Open one to pick an option.',
-  paged: 'Emergencies: the on-call supervisor was paged and the agent stopped.',
-  routed: 'Approved work orders, sent to the crew.',
+  paged: 'Emergencies: the on-call supervisor was paged and the agent stopped. A supervisor opens one to send it to the crew.',
+  routed: 'Open work orders sent to a crew, P1 to P4. Click one to see it and close it out.',
 }
 
 const runLink = (r: RunRow) => `/runs/${encodeURIComponent(r.thread_id)}`
@@ -40,7 +40,7 @@ const runLink = (r: RunRow) => `/runs/${encodeURIComponent(r.thread_id)}`
 function rank(r: RunRow) {
   if (r.status === 'waiting') return 0
   if (isBusy(r.status)) return 1
-  if (r.outcome === 'paged') return 2
+  if (r.outcome === 'paged' && r.wo_status !== 'closed') return 2
   return 3
 }
 
@@ -105,7 +105,7 @@ export default function Queue() {
       <ErrorNote error={runs.error} />
 
       <Card className="overflow-x-auto">
-        <table className="w-full min-w-[900px] border-collapse text-sm">
+        <table className="w-full min-w-[760px] border-collapse text-sm">
           <thead>
             <tr className="bg-canvas text-left text-xs font-semibold text-muted">
               {['Report', 'Severity', 'Machine', 'What the reporter said', 'Status', 'Age', ''].map((h, i) => (
@@ -128,10 +128,14 @@ export default function Queue() {
                 </td>
               </tr>
             )}
-            {shown.map((r) => (
+            {shown.map((r) => {
+              // In this list the crew wants the order itself; elsewhere, the report
+              const order = filter === 'routed' && r.wo_id ? r.wo_id : null
+              const to = order ? `/work-orders/${encodeURIComponent(order)}` : runLink(r)
+              return (
               <tr
                 key={r.thread_id}
-                onClick={(e) => { if (!(e.target as HTMLElement).closest('a, button')) navigate(runLink(r)) }}
+                onClick={(e) => { if (!(e.target as HTMLElement).closest('a, button')) navigate(to) }}
                 className={cx('cursor-pointer align-top hover:bg-subtle/60', r.outcome === 'paged' && 'bg-paged-bg')}
               >
                 <td className="border-b border-line-muted px-3.5 py-3">
@@ -148,11 +152,12 @@ export default function Queue() {
                 <td className="border-b border-line-muted px-3.5 py-3"><RunStatus run={r} /></td>
                 <td className="border-b border-line-muted px-3.5 py-3 text-muted">{age(r.created_at)}</td>
                 <td className="border-b border-line-muted px-3.5 py-3 text-right">
-                  <Link to={runLink(r)} aria-label={`Open report ${r.report_id}`}
-                    className={cx(button.plain, 'h-8 px-3 text-[13px] no-underline')}>Open</Link>
+                  <Link to={to} aria-label={order ? `Open work order ${order}` : `Open report ${r.report_id}`}
+                    className={cx(button.plain, 'h-8 px-3 text-[13px] no-underline whitespace-nowrap')}>{order ? 'Open order' : 'Open'}</Link>
                 </td>
               </tr>
-            ))}
+              )
+            })}
           </tbody>
         </table>
       </Card>

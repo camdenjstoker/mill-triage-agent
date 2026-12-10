@@ -54,7 +54,7 @@ export const ROLE_INFO: Record<Role, { label: string; blurb: string; sees: strin
   supervisor: {
     label: 'Supervisor', home: '/?filter=approvals',
     blurb: 'Approve or reject every work order before it goes to a crew.',
-    sees: ['Approvals queue', 'Approve / reject with a note', 'Paged emergencies, all reports'],
+    sees: ['Approvals queue', 'Send paged emergencies to a crew', 'Close out any work order'],
   },
   admin: {
     label: 'Dev / admin', home: '/',

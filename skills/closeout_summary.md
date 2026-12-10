@@ -21,6 +21,21 @@ next time.
 - `hours`: total labour hours from the notes (two techs for 3 hours is 6).
   If no hours are given, estimate from the times in the notes.
 
+## When the crew finished the plan
+
+The message may say the crew finished the approved plan as written, with the
+plan's steps. Then the plan is what they did:
+
+- `fix`: the repair steps of the plan, in order, as done. Leave out routine
+  lockout and clean-up steps. Do not add readings or results nobody reported.
+  A step that depends on what they found ("if pressure drops, replace the
+  valve") may not have happened: write "if needed, per the plan", never that
+  it was done.
+- `root_cause`: the crew's notes if they name one. Otherwise the plan's likely
+  cause, written as "Likely ...; not confirmed by the crew". If there is
+  neither, "Not recorded".
+- Where the notes and the plan differ, the notes win.
+
 ## Rules
 
 - Write only what the notes say. Do not add a cause or step the crew did

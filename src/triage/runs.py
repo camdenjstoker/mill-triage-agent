@@ -73,22 +73,27 @@ def update(thread_id: str, state: dict, waiting: dict | None) -> None:
         )
 
 
+# A run plus the status of the work order it became (None if it has none)
+SELECT_RUNS = """SELECT r.*, (SELECT w.status FROM work_orders w
+                              WHERE w.wo_id = json_extract(r.summary, '$.wo_id')) AS wo_status FROM runs r"""
+
+
 def row_view(row) -> dict:
     return {"thread_id": row["thread_id"], "report_id": row["report_id"], "created_at": row["created_at"],
             "updated_at": row["updated_at"], "status": row["status"], "waiting_for": row["waiting_for"],
-            "error": row["error"], **json.loads(row["summary"])}
+            "error": row["error"], "wo_status": row["wo_status"], **json.loads(row["summary"])}
 
 
 def get(thread_id: str) -> dict | None:
     with closing(db.connect()) as conn:
-        row = conn.execute("SELECT * FROM runs WHERE thread_id = ?", (thread_id,)).fetchone()
+        row = conn.execute(f"{SELECT_RUNS} WHERE r.thread_id = ?", (thread_id,)).fetchone()
     return row_view(row) if row else None
 
 
 def list_runs(limit: int = 200) -> list[dict]:
     """Newest first. The frontend sorts "needs a person" to the top."""
     with closing(db.connect()) as conn:
-        rows = conn.execute("SELECT * FROM runs ORDER BY created_at DESC, rowid DESC LIMIT ?", (limit,)).fetchall()
+        rows = conn.execute(f"{SELECT_RUNS} ORDER BY r.created_at DESC, r.rowid DESC LIMIT ?", (limit,)).fetchall()
     return [row_view(r) for r in rows]
 
 

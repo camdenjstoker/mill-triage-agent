@@ -30,6 +30,7 @@ export interface RunRow {
   why: string | null
   match_wo_id: string | null
   wo_id: string | null
+  wo_status: 'approved' | 'in_progress' | 'closed' | null
   crew_id: string | null
   attempt: number
 }
@@ -118,7 +119,7 @@ export interface WorkOrderDetail {
   title: string | null; symptom: string; reported_at: string
   asset: { asset_id: string; name: string; mill: Mill; area: string; criticality: string }
   crew: { crew_id: string; trade: string; cmms_queue: string; channel: string; on_call_supervisor: string }
-  plan: { likely_cause: string; steps: string[]; loto_required: boolean; permits: string[]; est_hours: number } | null
+  plan: { likely_cause: string; steps: string[]; loto_required: boolean; permits: string[]; est_hours: number | null; sent_by?: string } | null
   report: { thread_id: string; report_id: string; reporter: string | null; description: string | null; submitted_at: string | null } | null
   parts: { part_id: string; qty: number; description: string; storeroom_location: string; qty_on_hand: number; unit_cost: number | null; line_total: number | null }[]
   other_costs: OtherCost[]
@@ -128,6 +129,7 @@ export interface WorkOrderDetail {
 
 export interface CloseoutIn {
   notes: string
+  plan_finished?: boolean
   hours?: number | null
   parts?: { part_id: string; qty: number; unit_cost?: number | null }[] | null
   other_costs?: OtherCost[]
@@ -191,6 +193,8 @@ export const api = {
   pick: (id: string, pick: number | null) => post<RunRow>(`/runs/${encodeURIComponent(id)}/engineer`, { pick }),
   review: (id: string, type: 'approve' | 'reject', message?: string) =>
     post<RunRow>(`/runs/${encodeURIComponent(id)}/review`, { type, message }),
+  sendEmergency: (id: string, instructions: string) =>
+    post<RunRow>(`/runs/${encodeURIComponent(id)}/emergency-order`, { instructions }),
   assets: () => call<Asset[]>('/assets'),
   workOrders: (status: 'open' | 'closed' | 'all' = 'open') => call<WorkOrder[]>(`/work-orders?status=${status}`),
   workOrder: (wo_id: string) => call<WorkOrderDetail>(`/work-orders/${encodeURIComponent(wo_id)}`),
@@ -207,5 +211,8 @@ export const api = {
 }
 
 export const MILLS: Record<Mill, string> = { pulp_paper: 'Pulp & paper', sawmill: 'Sawmill' }
+
+/** Sent to a crew and not closed yet, whatever the priority. */
+export const isRouted = (r: RunRow) => !!r.wo_id && r.wo_status !== 'closed'
 
 export const isBusy = (s: RunStatus) => s === 'queued' || s === 'running'

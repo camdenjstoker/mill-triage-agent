@@ -100,11 +100,17 @@ class Decision(BaseModel):
 
 
 class CloseoutIn(BaseModel):
-    """The close-out form. parts None = let the agent read the parts from the notes."""
-    notes: str = Field(min_length=1, max_length=4000)
+    """The close-out form: notes, or plan_finished, or both. parts None = let the
+    agent read the parts from the notes."""
+    notes: str = Field("", max_length=4000)
+    plan_finished: bool = False
     hours: float | None = Field(None, gt=0, le=1000)
     parts: list[UsedPart] | None = Field(None, max_length=50)
     other_costs: list[OtherCost] = Field(default_factory=list, max_length=20)
+
+
+class EmergencyOrderIn(BaseModel):
+    instructions: str = Field(min_length=1, max_length=2000, description="What the crew should do, a step a line")
 
 
 class LoginIn(BaseModel):
@@ -228,6 +234,25 @@ def create_app(setup=default_services) -> FastAPI:
         svc().executor.submit(job, thread_id, lambda: pipeline.resume_report(thread_id, answer, svc().agents))
         return runs.get(thread_id)
 
+    @api.post("/runs/{thread_id}/emergency-order")
+    def emergency_order(thread_id: str, body: EmergencyOrderIn, user: User = Depends(require("review"))):
+        """A paged P1 -> a work order the crew can open and close. The supervisor
+        writes and sends it. On the worker, so a double click can't send two."""
+        if runs.get(thread_id) is None:
+            raise HTTPException(404, f"No run {thread_id}")
+        if not body.instructions.strip():
+            raise HTTPException(422, "Tell the crew what to do")
+
+        def work():
+            runs.update(thread_id, *pipeline.send_emergency(
+                thread_id, body.instructions, f"{user.name} ({ROLES[user.role]})", svc().agents))
+
+        try:
+            svc().executor.submit(work).result()
+        except ValueError as e:
+            raise HTTPException(409, str(e)) from e
+        return runs.get(thread_id)
+
     # Mill data
     @api.get("/assets")
     def assets(mill: Mill | None = None):
@@ -248,8 +273,7 @@ def create_app(setup=default_services) -> FastAPI:
                     ORDER BY w.reported_at DESC""").fetchall()
         return [dict(r) | {"safety_flag": bool(r["safety_flag"])} for r in rows]
 
-    @api.get("/work-orders/{wo_id}")
-    def work_order(wo_id: str):
+    def detail(wo_id: str) -> dict:
         out = work_order_detail(wo_id)
         if out is None:
             raise HTTPException(404, f"No work order {wo_id}")
@@ -263,6 +287,10 @@ def create_app(setup=default_services) -> FastAPI:
             except Exception:  # the run is gone (demo reset); the order still shows
                 pass
         return out
+
+    @api.get("/work-orders/{wo_id}")
+    def work_order(wo_id: str):
+        return detail(wo_id)
 
     @api.get("/parts")
     def parts(mill: Mill | None = None):
@@ -278,11 +306,16 @@ def create_app(setup=default_services) -> FastAPI:
         overlaps a report run."""
         from triage.closeout import build_closeout_agent, close_out
 
+        if not body.notes.strip() and not body.plan_finished:
+            raise HTTPException(422, "Add a note, or tick that the plan was finished")
+        plan = detail(wo_id)["plan"]
+
         def work():
             s = svc()
             s.closeout_agent = s.closeout_agent or build_closeout_agent()
             return close_out(wo_id, body.notes, s.closeout_agent, parts=body.parts, hours=body.hours,
-                             other_costs=body.other_costs, closed_by=f"{user.name} ({ROLES[user.role]})")
+                             other_costs=body.other_costs, closed_by=f"{user.name} ({ROLES[user.role]})",
+                             plan=plan, plan_finished=body.plan_finished)
 
         try:
             fix = svc().executor.submit(work).result()

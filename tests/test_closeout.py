@@ -93,3 +93,38 @@ def test_upgrade_adds_new_columns_to_an_old_database(tmp_path):
     assert db.upgrade(old) == []  # safe to rerun
     with closing(db.connect(old)) as conn:
         assert conn.execute("SELECT unit_cost FROM parts_inventory").fetchone()[0] == 48.0
+
+
+PLAN = {"likely_cause": "Worn motor bearings", "steps": ["Lock out the fan", "Replace both bearings"], "est_hours": 4}
+
+
+def test_plan_finished_needs_no_notes():
+    """The plan's steps go to the agent; planned parts and hours are the record."""
+    with closing(db.connect()) as conn, conn:
+        conn.execute("DELETE FROM work_order_parts WHERE wo_id = 'WO-1043'")
+        conn.execute("INSERT INTO work_order_parts (wo_id, part_id, qty) VALUES ('WO-1043', 'SM-KLN-BRG', 2)")
+    seen = []
+
+    class Agent(Stub):
+        def invoke(self, request):
+            seen.append(request["messages"][0]["content"])
+            return super().invoke(request)
+
+    fix = close_out("WO-1043", "", Agent(summary([])), plan=PLAN, plan_finished=True)
+    assert "finished the approved plan" in seen[0] and "2. Replace both bearings" in seen[0]
+    assert fix.hours == 4 and [(p.part_id, p.qty) for p in fix.parts] == [("SM-KLN-BRG", 2)]
+    with closing(db.connect()) as conn:
+        row = conn.execute("SELECT status, closeout_notes FROM work_orders WHERE wo_id = 'WO-1043'").fetchone()
+    assert tuple(row) == ("closed", "Plan finished as written.")
+
+
+@pytest.mark.parametrize("kwargs, message", [
+    ({}, "add a note"),
+    ({"plan_finished": True}, "no saved plan"),
+    ({"plan_finished": True, "plan": PLAN | {"est_hours": None}}, "enter the labour hours"),
+])
+def test_close_out_refuses_to_guess(kwargs, message):
+    agent = Stub()
+    with pytest.raises(ValueError, match=message):
+        close_out("WO-1043", " ", agent, **kwargs)
+    assert agent.calls == 0

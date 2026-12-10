@@ -74,6 +74,12 @@ def check_parts(lines, mill: str) -> list[str]:
     return errors
 
 
+def planned_parts(wo_id: str) -> list[UsedPart]:
+    with closing(db.connect()) as conn:
+        rows = conn.execute("SELECT part_id, qty FROM work_order_parts WHERE wo_id = ?", (wo_id,)).fetchall()
+    return [UsedPart(part_id=r["part_id"], qty=r["qty"]) for r in rows]
+
+
 def catalog(part_ids: list[str]) -> dict[str, dict]:
     with closing(db.connect()) as conn:
         rows = conn.execute(
@@ -104,7 +110,8 @@ def close_order(wo: dict, summary: CloseoutSummary, closed_at: str, *, prices: d
 
 
 def close_out(wo_id: str, notes: str, agent, closed_at: str | None = None, *, parts: list[UsedPart] | None = None,
-              hours: float | None = None, other_costs: list[OtherCost] = (), closed_by: str | None = None) -> PastFix:
+              hours: float | None = None, other_costs: list[OtherCost] = (), closed_by: str | None = None,
+              plan: dict | None = None, plan_finished: bool = False) -> PastFix:
     """Summarize the notes, close the order, and make it searchable.
 
     parts: what the crew entered on the form. When given, that list is the record
@@ -112,8 +119,29 @@ def close_out(wo_id: str, notes: str, agent, closed_at: str | None = None, *, pa
     name to part_ids. A part the agent names that does not exist goes back to it
     once with the errors; if it still fails, nothing is written and ValueError is raised.
     hours: the crew's labour hours, which win over the agent's reading of the notes.
+    plan_finished: the crew did the approved plan as written, so notes are optional
+    and the agent summarizes the plan. Without notes, planned parts and hours stand
+    in for what the crew did not enter.
     """
     wo = open_order(wo_id)
+    notes = notes.strip()
+    plan_text = ""
+    if plan_finished:
+        if not (plan and plan.get("steps")):
+            raise ValueError(f"{wo_id} has no saved plan: add a note on what was done")
+        est = plan.get("est_hours")
+        if not notes:
+            if parts is None:
+                parts = planned_parts(wo_id)
+            hours = hours or est
+            if not hours:
+                raise ValueError(f"{wo_id}: the plan has no hours estimate, so enter the labour hours")
+        plan_text = ("The crew confirms they finished the approved plan as written:\n"
+                     + "\n".join(f"{i}. {step}" for i, step in enumerate(plan["steps"], 1))
+                     + (f"\nLikely cause in the plan: {plan['likely_cause']}" if plan.get("likely_cause") else "")
+                     + (f"\nHours estimated in the plan: {est:g}" if est else "") + "\n\n")
+    elif not notes:
+        raise ValueError(f"{wo_id}: add a note, or confirm the plan was finished")
     if parts is not None:
         merged: dict[str, UsedPart] = {}
         for line in parts:  # the same part twice on the form is one line
@@ -130,7 +158,8 @@ def close_out(wo_id: str, notes: str, agent, closed_at: str | None = None, *, pa
         parts_text = f"Parts stocked at this mill (map the parts the notes name to these part_ids):\n{mill_parts(wo['mill'])}"
     message = (
         f"Work order {wo_id} on {wo['asset_name']} ({wo['asset_id']}), {wo['mill']} mill.\n"
-        f"Reported: {wo['symptom']}\nCrew: {wo['crew_id']}\n\nClose-out notes from the crew:\n{notes}\n\n"
+        f"Reported: {wo['symptom']}\nCrew: {wo['crew_id']}\n\nClose-out notes from the crew:\n{notes or '(none)'}\n\n"
+        + plan_text
         + (f"Labour hours logged by the crew: {hours:g}\n\n" if hours else "")
         + parts_text
     )
@@ -151,6 +180,6 @@ def close_out(wo_id: str, notes: str, agent, closed_at: str | None = None, *, pa
 
     closed_at = closed_at or datetime.now().strftime("%Y-%m-%d %H:%M")
     close_order(wo, summary, closed_at, prices={p.part_id: p.unit_cost for p in parts or []},
-                notes=notes, closed_by=closed_by, other_costs=list(other_costs))
+                notes="\n".join(filter(None, [plan_finished and "Plan finished as written.", notes])), closed_by=closed_by, other_costs=list(other_costs))
     past_fixes.add_fix(wo_id)
     return PastFix(**summary.model_dump(), wo_id=wo_id, asset_id=wo["asset_id"], mill=wo["mill"], closed_at=closed_at)
