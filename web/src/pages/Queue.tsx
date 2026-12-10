@@ -29,7 +29,7 @@ const BLURB: Record<Filter, string> = {
   all: 'Every report the agent has handled. Items that need a person are on top.',
   mine: 'Problems you reported, newest first, and what happened to each one.',
   approvals: 'Drafts that passed validation, including redrafts after a reject. Open one to approve or reject it.',
-  engineer: 'No past fix matched, or the supervisor rejected a draft twice. Open one to pick an option.',
+  engineer: 'No past fix matched, or the supervisor rejected a draft twice. Open one to pick an option or write your own plan.',
   paged: 'Emergencies: the on-call supervisor was paged and the agent stopped. A supervisor opens one to send it to the crew.',
   routed: 'Open work orders sent to a crew, P1 to P4. Click one to see it and close it out.',
 }
@@ -89,7 +89,7 @@ export default function Queue() {
           to={filter === 'paged' ? '/' : '/?filter=paged'} active={filter === 'paged'} />
         <Stat label="Waiting for approval" value={count(MATCH.approvals)} note="Drafts and redrafts to review" tone="text-warn"
           to={filter === 'approvals' ? '/' : '/?filter=approvals'} active={filter === 'approvals'} />
-        <Stat label="Waiting for engineer" value={count(MATCH.engineer)} note="3 options to pick from" tone="text-accent-strong"
+        <Stat label="Waiting for engineer" value={count(MATCH.engineer)} note="Pick an option or write a plan" tone="text-accent-strong"
           to={filter === 'engineer' ? '/' : '/?filter=engineer'} active={filter === 'engineer'} />
         <Stat label="Routed to a crew" value={count(MATCH.routed)} note={`Plus ${count((r) => r.outcome === 'duplicate')} duplicate(s) linked`} tone="text-success"
           to={filter === 'routed' ? '/' : '/?filter=routed'} active={filter === 'routed'} />

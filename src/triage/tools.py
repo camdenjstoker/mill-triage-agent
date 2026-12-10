@@ -162,7 +162,8 @@ class DraftContext:
     priority: str
     safety_flag: bool
     reported_at: str
-    source_wo_id: str | None = None  # the matched past fix, or None on the engineer path
+    # The source the draft must name: the matched past fix, "engineer_plan", or None = engineer_option
+    source_wo_id: str | None = None
     safety_controls: list[str] = field(default_factory=list)
     # The one save_work_order call a supervisor approved. Code sets it from the
     # supervisor's answer; without it nothing saves, whatever the model does.

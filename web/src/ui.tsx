@@ -102,15 +102,15 @@ export function RunStatus({ run }: { run: RunRow }) {
           {run.attempt > 1 ? 'Review redraft' : 'Review draft'}
         </Link>
         <div className="mt-1 text-xs text-muted">
-          {run.match_wo_id ? `Follows ${run.match_wo_id}` : 'Engineer option'}{run.crew_id ? ` · ${run.crew_id}` : ''}
+          {run.own_plan ? "Engineer's own plan" : run.match_wo_id ? `Follows ${run.match_wo_id}` : 'Engineer option'}{run.crew_id ? ` · ${run.crew_id}` : ''}
         </div>
       </div>
     )
   if (run.waiting_for === 'engineer_pick')
     return (
       <div>
-        <Link to={to} className="inline-block rounded-md border border-accent px-2.5 py-1 text-[13px] font-semibold text-accent-strong no-underline hover:bg-accent-bg">Pick an option</Link>
-        <div className="mt-1 text-xs text-muted">No past fix · unverified</div>
+        <Link to={to} className="inline-block rounded-md border border-accent px-2.5 py-1 text-[13px] font-semibold text-accent-strong no-underline hover:bg-accent-bg">Choose a plan</Link>
+        <div className="mt-1 text-xs text-muted">Pick an option or write one</div>
       </div>
     )
   if (run.wo_id)

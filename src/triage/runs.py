@@ -39,6 +39,7 @@ def summarize(state: dict, form: dict | None = None) -> dict:
         "outcome": state.get("outcome"),
         "why": state.get("why"),
         "match_wo_id": state.get("match_wo_id"),
+        "own_plan": bool(state.get("engineer_plan")),
         "wo_id": state.get("wo_id"),
         "crew_id": (state.get("route") or {}).get("crew_id") or (draft or {}).get("crew_id"),
         "attempt": len(state.get("drafts") or []) + (1 if state.get("pending_draft") else 0),
@@ -159,7 +160,7 @@ def steps(state: dict, waiting: dict | None, status: str) -> list[dict]:
         "search": "search_hits" in s,
         "options": bool(s.get("options")),
         # a pick, or "write my own plan" once the run has stopped there
-        "engineer": bool(s.get("options")) and (s.get("engineer_pick") is not None
+        "engineer": bool(s.get("engineer_plan")) or bool(s.get("options")) and (s.get("engineer_pick") is not None
                                                 or ("engineer_pick" in s and not busy)),
         "draft": bool(this_round or s.get("pending_draft") or s.get("outcome") in
                       ("approved", "rejected", "waiting_parts", "draft_failed")),
@@ -171,6 +172,9 @@ def steps(state: dict, waiting: dict | None, status: str) -> list[dict]:
     for key, label, who in STEPS:
         if key in ("options", "engineer") and s.get("match_wo_id") and not rnd:
             continue  # matched a past fix: the engineer path is not taken
+        if key == "options" and rnd and not s.get("options") and (
+                s.get("engineer_plan") or (waiting or {}).get("type") == "engineer_pick"):
+            continue  # no options this round: the engineer writes the plan
         if key in ("search", "options", "engineer", "draft", "review") and s.get("outcome") in ("paged", "duplicate", "not_found"):
             continue
         state_ = "waiting" if reached[key] == "waiting" else "done" if reached[key] else "pending"

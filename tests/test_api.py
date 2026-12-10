@@ -279,3 +279,15 @@ def test_paged_p1_goes_to_the_crew_and_closes(client):
 def test_only_a_page_becomes_an_emergency_order(client):
     tid = post(client, "/api/reports", FORM).json()["thread_id"]  # waits for the engineer
     assert client.post(f"/api/runs/{tid}/emergency-order", json={"instructions": "go"}).status_code == 409
+
+
+def test_engineer_answer_is_an_option_or_a_plan(client):
+    tid = post(client, "/api/reports", FORM).json()["thread_id"]
+    url = f"/api/runs/{tid}/engineer"
+    plan = {"title": "Own plan", "steps": ["Check the strainer"]}
+    for bad in ({}, {"pick": None}, {"pick": 1, "plan": plan}, {"plan": plan | {"steps": []}}, {"plan": plan | {"steps": [""]}}):
+        assert client.post(url, json=bad).status_code == 422
+    client.headers.update(sign_in(client, "engineer", "Eve"))
+    assert post(client, url, {"plan": plan}).status_code == 202
+    state = client.get(f"/api/runs/{tid}").json()["state"]
+    assert state["engineer_plan"]["steps"] == ["Check the strainer"] and state["engineer_by"] == "Eve (Engineer)"

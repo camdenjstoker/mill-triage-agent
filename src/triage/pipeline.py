@@ -8,7 +8,8 @@ interrupts, so a run can pause, be saved by the checkpointer, and resume later
       an emergency pages the supervisor even if intake found a duplicate
     gate -> search -> match check                               (step 4)
       match    -> draft, from the past fix (a safety risk carries its controls)
-      no match -> options (3, unverified) -> engineer (interrupt: pick or none)
+      no match -> options (3, unverified) -> engineer (interrupt: pick one,
+                  or write their own plan) -> draft
     draft -> review (interrupt: supervisor approve / reject) -> ...   (step 5)
       approve -> saved, routed to the crew
       reject  -> the draft agent always redrafts with the supervisor's note,
@@ -16,8 +17,8 @@ interrupts, so a run can pause, be saved by the checkpointer, and resume later
       2nd reject in a round, or no new draft after a reject -> back to
                  options: 3 new options written with the supervisor's notes
                  -> engineer picks -> fresh draft -> review (a new round).
-                 After ENGINEER_ROUNDS trips back, the run ends with the
-                 engineer. A reject never closes a run on its own.
+                 After ENGINEER_ROUNDS trips back, no more options: the
+                 engineer writes the plan. A reject never closes a run.
       out-of-stock parts still go to the supervisor, flagged; approving
                  saves the order and a planner orders the parts.
 
@@ -50,7 +51,7 @@ from triage import db
 from triage.agent import (build_classify_agent, build_draft_agent, build_intake_agent,
                           build_options_agent, build_search_agent, classify_message, draft_message,
                           options_message, report_message)
-from triage.models import Report, Triage, TroubleshootOptions, WorkOrderDraft
+from triage.models import EngineerPlan, Report, Triage, TroubleshootOptions, WorkOrderDraft
 from triage.past_fixes import asset_history, closed_orders, search
 from triage.rules import (GateResult, IntakeResult, apply_urgent_rule, emergency_check,
                           engineer_review, intake, match_check, page_supervisor, route_and_notify,
@@ -113,6 +114,7 @@ class TriageState(TypedDict, total=False):
     safety_controls: list[str]
     options: dict | None           # TroubleshootOptions
     engineer_pick: int | None
+    engineer_plan: dict | None     # EngineerPlan, when they wrote their own instead
     engineer_by: str | None        # who picked, from the signed-in user
     basis: str                     # what the draft follows: a past fix or the engineer's option
     source_wo_id: str | None
@@ -122,6 +124,7 @@ class TriageState(TypedDict, total=False):
     decisions: Annotated[list[dict], operator.add]  # one per draft, with the round it was in
     round: int                     # 0, then +1 each time a twice-rejected draft goes back to options
     back_to_options: bool          # review -> options (cleared by the options step)
+    back_to_engineer: bool         # review -> engineer, own plan only (cleared by the engineer step)
     wo_id: str | None
     route: dict | None
     agent_messages: Annotated[dict, merge]          # agent name -> its messages, for evals
@@ -285,16 +288,22 @@ def propose_options(s: TriageState, agents) -> dict:
 
 
 def engineer_node(s: TriageState) -> dict:
-    """Wait for the engineer: resume with {"pick": 0-2}, or {"pick": None} to write
-    their own plan (the run ends at "engineer")."""
+    """Wait for the engineer: resume with {"pick": 0-2}, or {"plan": EngineerPlan}
+    for their own. With no options left (too many rejects) only a plan works.
+    Either way the draft agent writes the order and the supervisor approves it."""
     answer = interrupt({"type": "engineer_pick", "report_id": s["report"]["report_id"],
                         "why": s["why"], "options": s.get("options")})
     pick, by = answer.get("pick"), answer.get("by")
-    if pick is None:
-        return {"engineer_pick": None, "engineer_by": by}
+    if answer.get("plan"):
+        plan = EngineerPlan.model_validate(answer["plan"])
+        basis = ("The engineer's own plan (use source engineer_plan). Keep every one of their steps, in their order; "
+                 "add only the safety, test and return-to-service steps it lacks:\n" + plan.model_dump_json(indent=1))
+        return {"engineer_pick": None, "engineer_plan": dump(plan), "engineer_by": by, "basis": basis,
+                "source_wo_id": "engineer_plan", "back_to_engineer": False}
     option = TroubleshootOptions.model_validate(s["options"]).options[pick]
     basis = "Engineer's chosen option (UNVERIFIED, use source engineer_option):\n" + option.model_dump_json(indent=1)
-    return {"engineer_pick": pick, "engineer_by": by, "basis": basis, "source_wo_id": None}
+    return {"engineer_pick": pick, "engineer_plan": None, "engineer_by": by, "basis": basis,
+            "source_wo_id": None}
 
 
 # --- Nodes: step 5 ---------------------------------------------------------------
@@ -334,7 +343,7 @@ def review_node(s: TriageState, agents, config: RunnableConfig) -> dict:
     {"type": "reject", "message": "..."}. Code, not the agent, decides what a
     rejection does: the 1st in a round always gets a redraft with the note; the
     2nd goes back to 3 new options and the engineer (a new round), up to
-    ENGINEER_ROUNDS times, then the run ends with the engineer."""
+    ENGINEER_ROUNDS times, then to the engineer to write the plan."""
     rnd = s.get("round", 0)
     attempt = sum(d.get("round", 0) == rnd for d in s.get("decisions", [])) + 1
     answer = interrupt({"type": "supervisor_review", "report_id": s["report"]["report_id"],
@@ -366,13 +375,14 @@ def review_node(s: TriageState, agents, config: RunnableConfig) -> dict:
 
 def back_to_engineer(s, agent, cfg, reason: str) -> dict:
     """A new round: 3 new options with the supervisor's notes, for the engineer.
-    After ENGINEER_ROUNDS trips back, the run ends with the engineer instead."""
+    After ENGINEER_ROUNDS trips back the AI's options are not helping, so the
+    engineer writes the plan."""
     rnd = s.get("round", 0)
     msgs = {"agent_messages": {"draft": agent.get_state(cfg).values.get("messages", [])}, "short_parts": []}
+    msgs |= {"outcome": "engineer", "round": rnd + 1, "options": None, "engineer_pick": None, "engineer_plan": None}
     if rnd >= ENGINEER_ROUNDS:
-        return msgs | {"outcome": "engineer", "why": f"{reason}; the engineer writes the plan."}
-    return msgs | {"outcome": "engineer", "round": rnd + 1, "back_to_options": True,
-                   "options": None, "engineer_pick": None,
+        return msgs | {"back_to_engineer": True, "why": f"{reason}; the engineer writes the plan."}
+    return msgs | {"back_to_options": True,
                    "why": f"{reason}, so an engineer gets 3 new options that take the notes into account."}
 
 
@@ -435,12 +445,12 @@ def build_graph(agents, checkpointer=None):
     g.add_conditional_edges("search", lambda s: "draft" if s.get("match_wo_id") else "options",
                             ["draft", "options"])
     g.add_edge("options", "engineer")
-    g.add_conditional_edges("engineer", lambda s: END if s.get("engineer_pick") is None else "draft",
-                            ["draft", END])
+    g.add_edge("engineer", "draft")
     g.add_conditional_edges("draft", lambda s: "review" if s.get("pending_draft") else END, ["review", END])
     g.add_conditional_edges(
-        "review", lambda s: "review" if s.get("pending_draft") else "options" if s.get("back_to_options") else END,
-        ["review", "options", END])
+        "review", lambda s: ("review" if s.get("pending_draft") else "options" if s.get("back_to_options")
+                             else "engineer" if s.get("back_to_engineer") else END),
+        ["review", "options", "engineer", END])
     return g.compile(checkpointer=checkpointer or getattr(agents, "checkpointer", None) or InMemorySaver(),
                      name="mill_triage")
 
@@ -497,7 +507,7 @@ def start_report(data: dict, agents, thread_id: str | None = None,
 
 
 def resume_report(thread_id: str, answer: dict, agents) -> tuple[dict, dict | None]:
-    """Answer the open interrupt and run on: {"pick": n | None} for the engineer,
+    """Answer the open interrupt and run on: {"pick": n} or {"plan": ...} for the engineer,
     {"type": "approve"} or {"type": "reject", "message": ...} for the supervisor."""
     graph_of(agents).invoke(Command(resume=answer), thread(thread_id))
     return get_run(thread_id, agents)
@@ -506,16 +516,19 @@ def resume_report(thread_id: str, answer: dict, agents) -> tuple[dict, dict | No
 def run_report(data: dict, agents, supervisor=None, engineer=None) -> RunResult:
     """Evals: drive one report to the end, with functions standing in for people.
 
-    supervisor(run, draft) -> decision dict; engineer(run) -> option index or None.
+    supervisor(run, draft) -> decision dict; engineer(run) -> option index, or None to
+    stop there. The run also stops when only a person's own plan can continue it.
     Without a supervisor the run stops before drafting ("draft" or "engineer").
     """
     thread_id, state, waiting = start_report(data, agents, stop_before_draft=supervisor is None)
     while waiting:
         run = RunResult.from_state(state)
         if waiting["type"] == "engineer_pick":
-            if engineer is None or supervisor is None:
+            if engineer is None or supervisor is None or not waiting.get("options"):
                 break
             answer = {"pick": engineer(run)}
+            if answer["pick"] is None:
+                break
         else:
             answer = supervisor(run, WorkOrderDraft.model_validate(waiting["draft"]))
         state, waiting = resume_report(thread_id, answer, agents)

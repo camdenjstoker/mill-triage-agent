@@ -33,11 +33,11 @@ from dotenv import load_dotenv
 from fastapi import APIRouter, Depends, FastAPI, HTTPException, Query
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import FileResponse
-from pydantic import BaseModel, Field, ValidationError
+from pydantic import BaseModel, Field, ValidationError, model_validator
 
 from triage import db, past_fixes, pipeline, runs
 from triage.auth import ROLES, Role, User, check_passcode, current_user, make_token, require
-from triage.models import Mill, OtherCost, Report, UsedPart
+from triage.models import EngineerPlan, Mill, OtherCost, Report, UsedPart
 
 ROOT = Path(__file__).resolve().parents[2]
 WEB_DIST = ROOT / "web" / "dist"
@@ -91,7 +91,15 @@ class ReportIn(BaseModel):
 
 
 class EngineerPick(BaseModel):
-    pick: int | None = Field(ge=0, le=2, description="Option 0-2, or null to write their own plan")
+    """One of the 3 options, or the engineer's own plan."""
+    pick: int | None = Field(None, ge=0, le=2)
+    plan: EngineerPlan | None = None
+
+    @model_validator(mode="after")
+    def one_answer(self):
+        if (self.pick is None) == (self.plan is None):
+            raise ValueError("Pick an option or write a plan")
+        return self
 
 
 class Decision(BaseModel):
@@ -219,8 +227,10 @@ def create_app(setup=default_services) -> FastAPI:
     @api.post("/runs/{thread_id}/engineer", status_code=202)
     def engineer_pick(thread_id: str, body: EngineerPick, user: User = Depends(require("engineer_pick"))):
         waiting_for(thread_id, "engineer_pick")
+        if body.pick is not None and not (pipeline.get_run(thread_id, svc().agents)[1] or {}).get("options"):
+            raise HTTPException(409, "No options left on this report: write the plan")
         runs.set_status(thread_id, "queued")
-        answer = body.model_dump() | {"by": f"{user.name} ({ROLES[user.role]})"}
+        answer = body.model_dump(exclude_none=True) | {"by": f"{user.name} ({ROLES[user.role]})"}
         svc().executor.submit(job, thread_id, lambda: pipeline.resume_report(thread_id, answer, svc().agents))
         return runs.get(thread_id)
 
@@ -339,8 +349,9 @@ def create_app(setup=default_services) -> FastAPI:
         and delete every run's saved threads."""
         def work():
             for thread_id in runs.thread_ids():
+                rounds = pipeline.get_run(thread_id, svc().agents)[0].get("round", 0)
                 svc().checkpointer.delete_thread(thread_id)
-                for rnd in range(pipeline.ENGINEER_ROUNDS + 1):
+                for rnd in range(rounds + 1):
                     svc().checkpointer.delete_thread(pipeline.draft_thread(thread_id, rnd))
             db.build()
             past_fixes.build_store()

@@ -7,7 +7,7 @@ Write one work order a crew can work from, then save it with
 
 - `title`: machine + problem, at most 80 characters ("PM3 2nd press TS bearing growl and heat").
 - `problem`: what the reporter saw, in one or two sentences.
-- `likely_cause`: from the past fix, or the engineer's option.
+- `likely_cause`: from the past fix, or the engineer's option or plan.
 - `steps`: in order, the way the crew will do them. Start with
   lockout/tagout (LOTO) and any required safety controls you are given,
   then the repair, then the test and return to service.
@@ -26,12 +26,16 @@ Write one work order a crew can work from, then save it with
   clamps, their regulators and lines) is millwright work; instrumentation
   owns transmitters, controls and calibration.
 - `est_hours`: from the past fix's hours, adjusted if this job is bigger.
-- `source`: the past fix's wo_id you followed, or `engineer_option` when
-  you are given an engineer's chosen option instead.
+- `source`: the past fix's wo_id you followed, `engineer_option` when you are
+  given an engineer's chosen option, or `engineer_plan` when they wrote their
+  own plan.
 
 ## Rules
 
 - Follow the past fix: it worked before. Say what is different if anything is.
+- An engineer's own plan is theirs: keep every step, in their order and
+  meaning. Add only the lockout, safety, test and return-to-service steps it
+  lacks, plus the parts, permits and crew.
 - If the asset history shows the same failure more than once, add a step to
   find why it keeps failing.
 - Never remove a part the repair needs to get past the stock check. If a

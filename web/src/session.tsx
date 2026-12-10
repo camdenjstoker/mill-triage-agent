@@ -49,7 +49,7 @@ export const ROLE_INFO: Record<Role, { label: string; blurb: string; sees: strin
   engineer: {
     label: 'Engineer', home: '/?filter=engineer',
     blurb: 'Pick a troubleshooting option when no past fix matches.',
-    sees: ['Engineer review queue', 'Pick 1 of 3 options', 'Past fixes, scorecard'],
+    sees: ['Engineer review queue', 'Pick 1 of 3 options, or write your own plan', 'Past fixes, scorecard'],
   },
   supervisor: {
     label: 'Supervisor', home: '/?filter=approvals',

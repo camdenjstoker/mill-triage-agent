@@ -19,6 +19,7 @@ from triage import db
 from triage.agent import build_draft_agent
 from triage.memory import open_memory
 from triage.models import IntakeCheck, MatchPick, Triage, TroubleshootOptions
+from triage.runs import steps
 from triage.pipeline import Agents, get_run, resume_report, run_report, start_report
 
 REPORT = dict(report_id="T-9", submitted_at="2026-12-01T06:00:00", reporter="Test", mill="sawmill",
@@ -123,6 +124,38 @@ def test_rejected_in_every_round_ends_with_engineer(tmp_path, monkeypatch):
                      engineer=lambda run: 0)
     assert res.outcome == "engineer" and "engineer writes the plan" in res.why
     assert len(res.drafts) == 4 and res.wo_id is None
+
+
+PLAN = {"title": "Replace the suction strainer", "likely_cause": "Pump is starving", "steps": ["Pull the strainer", "Fit a new one"]}
+
+
+def test_own_plan_is_drafted_and_still_needs_the_supervisor(tmp_path):
+    cp, _ = open_memory(tmp_path / "memory.sqlite")
+    a = agents(cp, [save_call(1), save_call(2, source="engineer_plan", title="Strainer"), AIMessage("Saved.")])
+    thread_id, _, _ = start_report(REPORT, a)
+    state, waiting = resume_report(thread_id, {"plan": PLAN, "by": "Eve"}, a)
+    # The first draft named the wrong source, so code sent it back; the second one reached the supervisor
+    assert waiting["type"] == "supervisor_review" and waiting["draft"]["source"] == "engineer_plan"
+    assert "Fit a new one" in state["basis"] and state["engineer_by"] == "Eve" and state.get("wo_id") is None
+    state, waiting = resume_report(thread_id, {"type": "approve"}, a)
+    assert waiting is None and state["outcome"] == "approved" and state["wo_id"]
+
+
+def test_out_of_rounds_the_engineer_writes_the_plan(tmp_path, monkeypatch):
+    """No dead end: after the last round the same run waits for a plan, then goes on to approval."""
+    monkeypatch.setattr(pipeline, "ENGINEER_ROUNDS", 0)
+    cp, _ = open_memory(tmp_path / "memory.sqlite")
+    a = agents(cp, [save_call(1), save_call(2), save_call(3, source="engineer_plan"), AIMessage("Saved.")])
+    thread_id, _, _ = start_report(REPORT, a)
+    resume_report(thread_id, {"pick": 0}, a)
+    resume_report(thread_id, {"type": "reject", "message": "no"}, a)
+    state, waiting = resume_report(thread_id, {"type": "reject", "message": "still no"}, a)
+    assert waiting["type"] == "engineer_pick" and waiting["options"] is None and "writes the plan" in waiting["why"]
+    assert "options" not in [x["key"] for x in steps(state, waiting, "waiting")]
+    _, waiting = resume_report(thread_id, {"plan": PLAN}, a)
+    assert waiting["type"] == "supervisor_review" and waiting["attempt"] == 1
+    state, _ = resume_report(thread_id, {"type": "approve"}, a)
+    assert state["outcome"] == "approved"
 
 
 def test_agent_that_gives_up_is_told_to_redraft(tmp_path):

@@ -14,7 +14,7 @@ written as instructions.
 """
 
 from datetime import datetime
-from typing import Literal
+from typing import Annotated, Literal
 
 from pydantic import BaseModel, Field
 
@@ -86,6 +86,15 @@ class TroubleshootOption(BaseModel):
     why: str = Field(description="What symptom this option explains")
 
 
+class EngineerPlan(BaseModel):
+    """The engineer's own plan, when none of the 3 options fits. The draft agent
+    turns it into a work order; the supervisor still approves it."""
+
+    title: str = Field(min_length=1, max_length=80)
+    likely_cause: str = Field("", max_length=500)
+    steps: list[Annotated[str, Field(min_length=1, max_length=500)]] = Field(min_length=1, max_length=30)
+
+
 class TroubleshootOptions(BaseModel):
     """No-match or non-emergency safety path. Always unverified; an engineer reviews."""
 
@@ -104,7 +113,7 @@ class WorkOrderDraft(BaseModel):
     permits: list[Permit] = Field(default_factory=list)
     crew_id: CrewId
     est_hours: float = Field(gt=0)
-    source: str = Field(description="wo_id of the past fix this follows, or 'engineer_option'")
+    source: str = Field(description="wo_id of the past fix this follows, 'engineer_option', or 'engineer_plan'")
 
 
 class WorkOrder(WorkOrderDraft):

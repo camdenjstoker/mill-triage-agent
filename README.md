@@ -20,7 +20,7 @@ graph TD
         gate{{Safety gate +<br/>emergency check}}
         search((Search past fixes<br/>+ match check))
         options((Propose<br/>3 options))
-        engineer[/Engineer<br/>picks/]
+        engineer[/Engineer picks<br/>or writes a plan/]
         draft((Draft work order<br/>+ validate))
         review[/Supervisor<br/>reviews/]
     end
@@ -34,13 +34,12 @@ graph TD
     search -.->|good match| draft
     search -.->|no match| options
     options --> engineer
-    engineer -.->|picks an option| draft
-    engineer -.->|writes own plan| own([End: with the engineer])
+    engineer -->|option or own plan| draft
     draft -.->|valid draft| review
     draft -.->|no valid draft in 3 tries| failed([End: needs a person])
     review -.->|1st reject: agent redrafts with the note| review
     review -.->|2nd reject: 3 new options| options
-    review -.->|still rejected after 2 rounds| own
+    review -.->|rejected after 2 rounds of options: write the plan| engineer
     review -.->|approve| route[Save + route to crew]
 
     page --> route
@@ -72,7 +71,7 @@ graph TD
     class engineer,review,page,crew human
     class assets,openorders,rules,pastfixes,parts,crews data
     class s1,s2,s3,s4 context
-    class report,unknown,linked,own,failed trigger
+    class report,unknown,linked,failed trigger
     style graph1 fill:transparent,stroke:#8A8A8A
 ```
 
@@ -87,7 +86,7 @@ graph TD
 
 A solid arrow always happens; a dashed arrow happens only if its label is true. The box is one run of the graph; an approved order is saved and routed as the review step finishes. The crew's work and the close-out come later, outside the run, and they close the loop: each closed order becomes knowledge for the next search. `tests/test_graph.py` compares this diagram's arrows with the compiled graph, so the two can't drift apart.
 
-`engineer` and `review` are the interrupts. The draft agent keeps its own thread with `HumanInTheLoopMiddleware`; the review node turns that pause into the graph's interrupt, so code, not the agent, decides what a rejection does: the 1st in a round always gets a redraft with the supervisor's note (if the agent stops without one, code sends the note back as an instruction); the 2nd sends the run back to 3 new options, written with every note so far, for the engineer to pick from, and a fresh draft goes to the supervisor. After 2 trips back, a 2nd reject ends the run with the engineer.
+`engineer` and `review` are the interrupts. The draft agent keeps its own thread with `HumanInTheLoopMiddleware`; the review node turns that pause into the graph's interrupt, so code, not the agent, decides what a rejection does: the 1st in a round always gets a redraft with the supervisor's note (if the agent stops without one, code sends the note back as an instruction); the 2nd sends the run back to 3 new options, written with every note so far, for the engineer to pick from, and a fresh draft goes to the supervisor. After 2 trips back there are no more AI options: the same run waits for the engineer to write the plan. An engineer can also write their own plan instead of picking an option. Either way the draft agent keeps their steps, adds lockout, parts and crew, and the supervisor still approves it.
 
 ## How it works
 
@@ -95,7 +94,7 @@ A solid arrow always happens; a dashed arrow happens only if its label is true. 
 2. **Classify severity** (LLM + `mill_severity` skill): P1–P4 plus a separate safety flag. A ticked "Urgent" box rules out P4.
 3. **Safety gate** (code): safety risk → **Emergency?** check. A true emergency pages the on-call supervisor and stops; the supervisor then writes the crew's instructions and sends it as a P1 work order. Other safety risks continue to the search with their required safety controls attached: a known fix is drafted with the controls first, and no match goes to *Propose 3 options* with the safety skill.
 4. **Search past fixes** (LLM + `search_past_fixes`, `get_asset_history`).
-5. **Good match?** (code): match → *Draft work order*. No match → *Propose 3 options* (marked unverified) → engineer review.
+5. **Good match?** (code): match → *Draft work order*. No match → *Propose 3 options* (marked unverified) → the engineer picks one or writes their own plan.
 6. **Draft work order** (LLM + `work_order_writer`, `safety_hazards`, `check_parts_inventory`).
 7. **Validate draft** (code): Pydantic schema, crew and parts at the right mill; the agent gets the errors and retries, up to 3 tries. The approval pause only fires for a draft that passes, so a broken draft never reaches the supervisor. A draft that is only short on stock still goes to the supervisor, flagged, and approving it tells a planner to order the parts.
 8. **Supervisor approves** (human in the loop). A rejection sends the reason back to Draft for a redraft; a 2nd rejection goes back to 3 new options and the engineer, then to a fresh draft.
@@ -144,7 +143,7 @@ An agent run takes 10–30 s, so a POST queues the work and returns at once; the
 | `POST /api/reports` | Submit a report (mill, asset_id, description, urgent). Code sets the report ID and time; the reporter is the signed-in user. |
 | `GET /api/runs` | The work queue: every run, with status and what it waits for |
 | `GET /api/runs/{thread_id}` | One run: state, steps (done / waiting), each agent's tool calls, tokens |
-| `POST /api/runs/{thread_id}/engineer` | Engineer: `{"pick": 0-2}` or `{"pick": null}` (they write their own plan) |
+| `POST /api/runs/{thread_id}/engineer` | Engineer: `{"pick": 0-2}` or `{"plan": {"title", "likely_cause", "steps": [...]}}` |
 | `POST /api/runs/{thread_id}/review` | Supervisor: `{"type": "approve"}` or `{"type": "reject", "message": "..."}` |
 | `POST /api/runs/{thread_id}/emergency-order` | Supervisor: `{"instructions": "..."}` turns a paged P1 into a work order for the crew, once |
 | `GET /api/assets`, `GET /api/work-orders`, `GET /api/past-fixes?q=`, `GET /api/parts?mill=` | Mill data for the forms and lists (parts include storeroom prices) |
@@ -161,7 +160,7 @@ Sign-in ([auth.py](src/triage/auth.py)) is a name and one of five roles, behind 
 | --- | --- | --- |
 | Line operations | My reports | Submit reports, follow their own |
 | Maintenance crew | Open work orders | Submit reports, close out any order, P1 to P4, with notes or "plan finished" |
-| Engineer | Engineer review | Pick 1 of 3 options; scorecard |
+| Engineer | Engineer review | Pick 1 of 3 options or write their own plan; scorecard |
 | Supervisor | Approvals | Approve / reject drafts; send a paged P1 to the crew; close out any order; scorecard |
 | Dev / admin | Work queue | Everything, plus agent traces and demo reset |
 

@@ -43,8 +43,9 @@ function stepDetail(step: Step, s: RunState): string {
       if (!s.options) return ''
       return s.round ? `Round ${s.round + 1}: wrote 3 new options using the supervisor's notes.` : 'Wrote 3 unverified options for an engineer.'
     case 'engineer':
-      if (step.state === 'waiting') return 'Waiting for an engineer to pick an option.'
+      if (step.state === 'waiting') return s.options ? 'Waiting for an engineer to pick an option or write a plan.' : 'Waiting for an engineer to write the plan.'
       if (step.state !== 'done') return ''
+      if (s.engineer_plan) return `${s.engineer_by ?? 'Engineer'} wrote their own plan: ${s.engineer_plan.title}.`
       return `${s.engineer_by ?? 'Engineer'} ${s.engineer_pick == null ? 'will write their own plan' : `picked option ${s.engineer_pick + 1}`}.`
     case 'draft':
       return step.state === 'done' ? 'Crew, parts, stock, source and LOTO checked by code.' : ''
@@ -182,7 +183,9 @@ function Review({ run, draft }: { run: RunView; draft: Draft }) {
     <Card className="overflow-hidden">
       <div className="flex flex-wrap justify-between gap-2 border-b border-line bg-canvas px-5 py-3.5 text-[13px] text-muted">
         <span><strong className="text-fg">Draft work order</strong> · attempt {attempt}</span>
-        <span>Source <span className="font-mono text-fg">{draft.source}</span></span>
+        <span>Source {draft.source === 'engineer_plan'
+          ? <span className="text-fg">own plan by {run.state.engineer_by ?? 'the engineer'}</span>
+          : <span className="font-mono text-fg">{draft.source}</span>}</span>
       </div>
       <div className="flex flex-col gap-5 p-5">
         <DraftBody draft={draft} controls={run.state.safety_controls ?? []} />
@@ -208,14 +211,67 @@ function Review({ run, draft }: { run: RunView; draft: Draft }) {
   )
 }
 
+/** The engineer's own plan. The agent turns it into a work order for the supervisor. */
+function OwnPlan({ run, onCancel }: { run: RunView; onCancel?: () => void }) {
+  const done = useAct(run.thread_id)
+  const [title, setTitle] = useState('')
+  const [cause, setCause] = useState('')
+  const [steps, setSteps] = useState('')
+  const lines = steps.split('\n').map((l) => l.replace(/^\s*(\d+[.)]|[-*•])\s+/, '').trim()).filter(Boolean)
+  const send = useMutation({
+    mutationFn: () => api.engineer(run.thread_id, { plan: { title: title.trim(), likely_cause: cause.trim(), steps: lines } }),
+    onSuccess: done,
+  })
+  return (
+    <Card className="p-5">
+      <form className="flex flex-col gap-4" onSubmit={(e) => { e.preventDefault(); send.mutate() }}>
+        <div>
+          <h3 className="m-0 text-base font-semibold">Your own plan</h3>
+          <p className="mt-1 mb-0 text-sm text-muted">The agent keeps your steps and adds lockout, parts and the crew. A supervisor still approves it.</p>
+        </div>
+        <div className="flex flex-col gap-1.5">
+          <label htmlFor="plan-title" className="text-sm font-semibold">What needs doing</label>
+          <input id="plan-title" className={input} required autoFocus maxLength={80} value={title} onChange={(e) => setTitle(e.target.value)} placeholder="e.g. Replace the suction strainer on the hydraulic unit" />
+        </div>
+        <div className="flex flex-col gap-1.5">
+          <label htmlFor="plan-cause" className="text-sm font-semibold">Likely cause <span className="font-normal text-muted">(optional)</span></label>
+          <input id="plan-cause" className={input} maxLength={500} value={cause} onChange={(e) => setCause(e.target.value)} />
+        </div>
+        <div className="flex flex-col gap-1.5">
+          <label htmlFor="plan-steps" className="text-sm font-semibold">Steps <span className="font-normal text-muted">(one per line)</span></label>
+          <textarea id="plan-steps" rows={6} required className={cx(input, 'resize-y')} value={steps} onChange={(e) => setSteps(e.target.value)} />
+        </div>
+        <ErrorNote error={send.error} />
+        <div className="flex flex-wrap items-center gap-2.5">
+          <button type="submit" className={button.go} disabled={send.isPending || !title.trim() || !lines.length}>{send.isPending && <Spinner />}Send for drafting</button>
+          {onCancel && <button type="button" className={button.plain} onClick={onCancel}>Back to the options</button>}
+        </div>
+      </form>
+    </Card>
+  )
+}
+
 function Pick({ run, options }: { run: RunView; options: Option[] }) {
   const done = useAct(run.thread_id)
-  const pick = useMutation({ mutationFn: (n: number | null) => api.pick(run.thread_id, n), onSuccess: done })
+  const [writing, setWriting] = useState(false)
+  const pick = useMutation({ mutationFn: (n: number) => api.engineer(run.thread_id, { pick: n }), onSuccess: done })
+  const why = run.waiting?.type === 'engineer_pick' ? run.waiting.why : ''
+  if (!options.length)
+    return (
+      <div className="flex flex-col gap-4">
+        <Card className="px-5 py-4 text-sm">
+          <div className="font-semibold">The supervisor kept rejecting the drafts, so this one needs your plan</div>
+          <div className="mt-1 text-muted">{why}</div>
+        </Card>
+        <OwnPlan run={run} />
+      </div>
+    )
+  if (writing) return <OwnPlan run={run} onCancel={() => setWriting(false)} />
   return (
     <div className="flex flex-col gap-4">
       <Card className="px-5 py-4 text-sm">
         <div className="font-semibold">{run.state.round ? 'The supervisor rejected the draft twice: 3 new options, written with their notes' : 'No past fix matched, so these are unverified'}</div>
-        <div className="mt-1 text-muted">Pick the option to draft a work order from, or write your own plan. {run.waiting?.type === 'engineer_pick' ? run.waiting.why : ''}</div>
+        <div className="mt-1 text-muted">Pick the option to draft a work order from, or write your own plan. {why}</div>
       </Card>
       <ErrorNote error={pick.error} />
       {options.map((o, i) => (
@@ -225,10 +281,10 @@ function Pick({ run, options }: { run: RunView; options: Option[] }) {
             <button type="button" className={cx(button.primary, 'h-9 flex-none px-4 text-sm')} disabled={pick.isPending} onClick={() => pick.mutate(i)}>Use this option</button>
           </div>
           <p className="m-0 text-sm text-muted">{o.why}</p>
-          <ol className="m-0 pl-5 text-sm leading-7">{o.steps.map((s, j) => <li key={j}>{s}</li>)}</ol>
+          <ol className="m-0 list-decimal pl-5 text-sm leading-7">{o.steps.map((s, j) => <li key={j}>{s}</li>)}</ol>
         </Card>
       ))}
-      <div><button type="button" className={button.plain} disabled={pick.isPending} onClick={() => pick.mutate(null)}>I'll write my own plan</button></div>
+      <div><button type="button" className={button.plain} disabled={pick.isPending} onClick={() => setWriting(true)}>Write my own plan</button></div>
     </div>
   )
 }
@@ -352,7 +408,7 @@ export default function RunPage() {
             <WaitingOn who="a supervisor" action="review"><Review run={r} draft={w.draft} /></WaitingOn>
           )}
           {w?.type === 'engineer_pick' && r.status === 'waiting' && (
-            <WaitingOn who="an engineer" action="engineer_pick"><Pick run={r} options={w.options.options} /></WaitingOn>
+            <WaitingOn who="an engineer" action="engineer_pick"><Pick run={r} options={w.options?.options ?? []} /></WaitingOn>
           )}
           {r.status === 'done' && <Outcome run={r} />}
         </section>

@@ -29,6 +29,7 @@ export interface RunRow {
   outcome: Outcome | null
   why: string | null
   match_wo_id: string | null
+  own_plan?: boolean
   wo_id: string | null
   wo_status: 'approved' | 'in_progress' | 'closed' | null
   crew_id: string | null
@@ -52,8 +53,10 @@ export interface Draft {
 
 export interface Option { title: string; steps: string[]; why: string }
 
+export interface EngineerPlan { title: string; likely_cause: string; steps: string[] }
+
 export type Waiting =
-  | { type: 'engineer_pick'; report_id: string; why: string; options: { options: Option[] } }
+  | { type: 'engineer_pick'; report_id: string; why: string; options: { options: Option[] } | null }
   | { type: 'supervisor_review'; report_id: string; attempt: number; draft: Draft; short_parts?: string[] }
 
 export interface Step {
@@ -85,6 +88,7 @@ export interface RunState {
   safety_controls?: string[]
   options?: { options: Option[] } | null
   engineer_pick?: number | null
+  engineer_plan?: EngineerPlan | null
   drafts?: Draft[]
   decisions?: { type: 'approve' | 'reject'; message?: string; round?: number; by?: string }[]
   engineer_by?: string | null
@@ -190,7 +194,8 @@ export const api = {
   runs: () => call<RunRow[]>('/runs'),
   run: (id: string) => call<RunView>(`/runs/${encodeURIComponent(id)}`),
   submit: (body: ReportIn) => post<RunRow>('/reports', body),
-  pick: (id: string, pick: number | null) => post<RunRow>(`/runs/${encodeURIComponent(id)}/engineer`, { pick }),
+  engineer: (id: string, answer: { pick: number } | { plan: EngineerPlan }) =>
+    post<RunRow>(`/runs/${encodeURIComponent(id)}/engineer`, answer),
   review: (id: string, type: 'approve' | 'reject', message?: string) =>
     post<RunRow>(`/runs/${encodeURIComponent(id)}/review`, { type, message }),
   sendEmergency: (id: string, instructions: string) =>
